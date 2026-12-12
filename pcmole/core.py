@@ -648,7 +648,7 @@ class Orchestrator(CommandsMixin, PayloadsMixin, AgentLinkMixin, ClosingMixin, R
             or bool(self.config_problem) or self.store.unavailable is not None
         if degraded != self._degraded:
             self._degraded = degraded
-            self._last_api_push = NEVER
+            self._perform_resync()   # Home Assistant gets it now, not with the next telemetry round
             if degraded:
                 reason = ", ".join(sorted(self._failing_steps) + sorted(self._PART_NAMES[n] for n in self._down)
                                    + (["the database cannot be opened"] if self.store.unavailable is not None else [])

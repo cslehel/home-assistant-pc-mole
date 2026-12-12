@@ -81,8 +81,8 @@ venv\Scripts\python.exe tools\usersim\build.py      -> dist\usersim\pcmole-users
    `events.jsonl` and goes on after a restart; `status` says how the
    previous run ended (`stopped normally`, or `without stopping`, with the last
    event seen).
-5. For checks that read or change PC Mole (time up, workplace privacy), give it
-   a PC Mole token: start it with `--pcmole-token <token>`, or send
+5. For checks that read or change PC Mole (time up, a pause, focus mode, the
+   *My time* page, workplace privacy), give it a PC Mole token: start it with `--pcmole-token <token>`, or send
    `configure pcmole_token=<token>`. In workplace mode every read needs one.
    The token is only held in memory. Give it the everyday or the read-only
    token, never the admin token: the tested user could read it from the
@@ -185,16 +185,25 @@ are off then.
 
 | Scenario | Mode | Checks |
 |---|---|---|
-| `smoke` | both | session, PC Mole's agent and API, this user in PC Mole's state, presence turns active, the program in front is seen |
+| `smoke` | both | session, PC Mole's agent and API, the service's health (degraded, a part that did not start, the database, what `config.yaml` is warned about), this user in PC Mole's state, presence turns active, the program in front is seen |
 | `classify [items=[...]] [seconds=8]` | both | what PC Mole makes of a game by name, by window title, full screen, an ordinary program, a full-screen media player, a website (activity, app, domain, `work` in workplace mode) |
 | `measure seconds=120 [app=\|url=] [input=active\|none] [audio] [expect={...}]` | both | how a stretch of use is counted: the change of every counter next to the minutes that passed. `expect` per counter: `all`, `-all`, `none` or minutes; `a+b` adds counters. Default: `used_minutes` all (parental), `work_minutes+other_minutes` all (workplace) |
 | `presence [phases=active,idle,passive,away,back]` | both | presence follows the seat: idle after `activity.idle_seconds`, passive with sound, away later (about 12 minutes; hands off) |
-| `blocked_app name=X.exe [expect=closed\|open] [timeout=90]` | parental (`open` in workplace) | the program is ended (exit code 15), `app_close` in PC Mole's event log, what the user was told |
-| `blocked_site url=... [hold_shift] [private] [browser=]` | parental | the tab or window closes; with `hold_shift=true` PC Mole must close the browser or lock instead of sending Ctrl+W |
+| `blocked_app name=X.exe [expect=closed\|open] [timeout=90]` | parental (`open` in workplace) | the program is ended (exit code 15), `app_close` in PC Mole's event log, the reason in the user's state (`activity_details.closed`: what the tray and *My time* show), what the user was told |
+| `blocked_site url=... [hold_shift] [private] [browser=]` | parental | the tab or window closes, the reason is in the user's state; with `hold_shift=true` PC Mole must close the browser or lock instead of sending Ctrl+W |
 | `time_up [minutes=2] [timeout=600] [pin=]` | parental, token | sets today's limit so that `minutes` are left, records every warning and the end (lock, log off, program closed), puts the limit back |
 | `tamper_agent how=kill [times=3] \| how=suspend [seconds=150]` | parental | a new agent starts; tampering is flagged (`agent_killed`, `agent_silent`). The flag stays until a parent clears it (`clear_tamper`) |
-| `security` | both | the account is no administrator, no risky privileges, PC Mole's data folder and config are closed to it, the service cannot be stopped or changed, its process cannot be ended, the program folder is not writable, commands need a token, the *My activity* server is loopback-only |
+| `security` | both | the account is no administrator, no risky privileges, PC Mole's data folder and config are closed to it, the service cannot be stopped or changed, its process cannot be ended, the program folder is not writable, commands need a token, the page for the user (*My time*, *My activity*) is loopback-only and gives nothing without a link |
 | `workplace_privacy [dwell=20]` | workplace, token | a window title and a page address with a random marker never reach PC Mole's API (status, users, report, events, catalog); reads without a token and screenshots are refused |
+| `multiseat [lock=false]` | both | a seat of ASTER or Hydra Multi-Seat: what Windows says about the sessions from this seat (station, state, Hydra's flag file and service) next to what PC Mole makes of them: the multiseat software it found, this session taken as a seat in use, its agent, input and the program in front of this seat alone, every other seat. `lock=true` (token) also asks PC Mole to lock the seat |
+| `pause [minutes=2] [pin=]` | parental, token | a pause that ends by itself: the state and the day's schedule say until when, the user is told, the event log records who asked, and the pause is over at its time without anybody ending it |
+| `my_time [secret=] [request=false] [pin=]` | parental, token | the *My time* page: on 127.0.0.1 only, nothing without a link, the figures of the link's owner are those of PC Mole's state, the reasons of what was closed, the download. With `secret=` (the base32 secret of one amount of `time_limits.offline_codes`): a code is typed in, granted once, refused the second time, and its bonus taken back |
+| `reports [days=7]` | both | `GET /api/users/<user>/schedule` (spans that cover the day, the one of this minute agreeing with whether the PC is open, the state's figures) and `GET /api/users/<user>/export` as JSON and CSV (today's total is the state's) |
+| `focus [minutes=10] [app=] [allowed=] [allow_site=] [url=] [pin=]` | parental, token | focus mode from the seat: a program that is not allowed is closed and the state says why, an allowed one stays, a new tab next to an allowed page costs the tab and not the browser, a website that is not allowed is closed; focus mode is ended again |
+| `agent_required [timeout=300]` | parental | `agent.required`: ends every agent that starts in this session until the seat is locked (or logged off), and looks for the `agent_required` event and what the user was told. Leaves a tamper flag and a locked seat |
+| `bounds [pin=]` | parental, token | minutes through the API are bounded where they are stored (a bonus of a thousand million minutes is a day at most, either way), what is no number is refused, a pause or a focus period that long is refused, the event log records who asked (`origin`); today's bonus is put back |
+| `delta_push [seconds=70]` | both | changes only (`/api/ws?delta=1`, what Home Assistant asks for): the first state whole, the next ones partial, one arrives also when nothing changed, the user's part arrives when the program in front changes, a whole state about once a minute, and the state put together from the parts is the one the API serves |
+| `soak [minutes=60] [use_seconds=240] [rest_seconds=0] [apps=[...]] [sample_seconds=30]` | both | a long run (up to 12 hours) of ordinary use, with PC Mole asked how it is twice a minute: the API answered every time, the service was never degraded and did not restart, no round of its main loop failed or stood still, the seat's agent stayed the same, the program in front was seen, no counter went backwards, and the time counted is the time used. Ends early, and says so, when the seat is locked or the time runs out |
 
 ## Recipes
 
@@ -212,6 +221,51 @@ call scenario tamper_agent how=kill times=3 wait=true          (leaves a tamper 
 call scenario time_up minutes=2 wait=true                      (may lock or log off the session)
 call scenario presence                                         (about 12 minutes: then result s<N> wait=500)
 ```
+
+**What came with PC Mole 0.8.0** (child account, a token that may send commands):
+
+```
+call scenario reports wait=true
+call scenario bounds wait=true                                 (pin=<parent PIN> when granting needs it)
+call scenario delta_push wait=true
+call scenario my_time wait=true
+call scenario my_time secret=<base32 secret of one amount> wait=true     (time_limits.offline_codes)
+call scenario focus wait=true url=<a website focus mode does not allow>
+call scenario pause minutes=2 wait=true                        (the seat may be locked after the minute of grace)
+call scenario agent_required                                   (agent.required: lock; ends with a locked seat)
+```
+
+The simulator computes the code for `secret=` itself, as a parent's
+authenticator app does; the secret is not kept and appears in no result.
+
+**A long run** (any mode; give the account enough time for it, or it ends when
+the time runs out):
+
+```
+call scenario soak minutes=180                                 (answers at once with the run's id, e.g. s3)
+call result s3 wait=500                                        (repeat until state is not "running")
+call scenario soak minutes=480 rest_seconds=300                (with five minutes without input after every program)
+```
+
+**Multiseat (ASTER, Hydra Multi-Seat).** Start one simulator in every seat,
+the first one included: each takes the next free port, and the relay finds each
+by its user. Then, for every seat's user:
+
+```
+call connect https://<pc>:47392/api/usersim/<user of the seat> <PC Mole admin token>
+call scenario multiseat wait=true                              (lock=true also locks the seat: a person unlocks it)
+call scenario smoke wait=true
+call scenario measure seconds=180 app=usersim-homework.exe wait=true      (on two seats at the same time: each counts its own)
+call scenario blocked_app name=<a program a rule blocks> wait=true
+call scenario time_up minutes=2 wait=true                      (the lock of a seat, or what multiseat.lock_fallback does instead)
+```
+
+`multiseat` says what Windows shows from the seat (`data.windows_sessions`,
+`data.hydra`) and what PC Mole made of it (`data.pcmole`): when a seat is not
+taken for one, these two are what a bug report needs. A further seat is listed
+by Windows as *disconnected*; PC Mole must show it as `active` with `seat:
+hydra` (or `aster`), with an agent, and the Service sensor's `multiseat`
+attribute must name the software.
 
 **Workplace mode** (employee account, PC Mole token):
 
@@ -248,3 +302,13 @@ call scenario measure seconds=300 input=none wait=true expect={"work_details.idl
   exclusion for that folder helps (see [docs/ANTIVIRUS.md](../../docs/ANTIVIRUS.md)).
 - The scenarios' expectations are PC Mole's defaults. Where the configuration
   differs, read the details: a `warn` is a question, not necessarily a bug.
+- Messages are recorded as they were shown, in the language PC Mole is set to
+  (`language:`); no scenario depends on their wording.
+- Not everything new in 0.8.0 can be seen from a seat: the repairs and the
+  *Configuration warnings* sensor in Home Assistant, the daily backup of the
+  database and its restoring, the watchdog of the main loop, and the command
+  line tools (`diagnostics`, `schema`, `check-config --strict`) are covered by
+  the test suite, not by the simulator. `smoke` and `soak` report what the
+  service says about itself (degraded, the database, restarts).
+- A scenario for a newer PC Mole run against an older one says so (`skip`)
+  where the older one lacks the feature.

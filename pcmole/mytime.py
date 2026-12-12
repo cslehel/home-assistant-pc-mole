@@ -47,6 +47,16 @@ class MyTimeMixin:
         session = self._session_by_id(session_id)
         slot = self._agents.get(session_id)
         user = session.user if session is not None else (slot.user if slot is not None else None)
+        url, error = self._my_page_link(user)
+        if url is None:
+            self._send_agent([session_id], {"type": "my_data", "error": error})
+            return
+        if self._send_agent([session_id], {"type": "my_data", "url": url}):
+            log.info("\"%s\" opened for %s (session %s)", "My activity" if self.cfg.workplace_mode else "My time",
+                     user, session_id)
+
+    def _my_page_link(self, user: Optional[str]) -> tuple[Optional[str], Optional[str]]:
+        """``(address, None)`` of a new link to ``user``'s page, or ``(None, why there is none)``."""
         error = None
         server = self.my_data_server
         if self.cfg.workplace_mode:
@@ -60,14 +70,22 @@ class MyTimeMixin:
             error = self.messages("page_no_limit_account")
         if error is None and server is None:
             error = self.messages("page_later")
-        if error is not None:
-            self._send_agent([session_id], {"type": "my_data", "error": error})
-            return
+        if error is not None or user is None or server is None:
+            return None, error
         token = self.my_data_links.issue(user)
-        url = f"http://127.0.0.1:{server.port}{MY_DATA_PATH}?t={token}"
-        if self._send_agent([session_id], {"type": "my_data", "url": url}):
-            log.info("\"%s\" opened for %s (session %s)", "My activity" if self.cfg.workplace_mode else "My time",
-                     user, session_id)
+        return f"http://127.0.0.1:{server.port}{MY_DATA_PATH}?t={token}", None
+
+    def my_page_link(self, user: str) -> dict[str, Any]:
+        """The ``my_page_link`` command: a link to ``user``'s page for somebody who may send
+        commands.  It shows nothing the API does not already serve to that token, and what the
+        page can do (ask for time, redeem a parent's code) grants nothing by itself.  For tests
+        that drive the page (the user simulator) and for a dashboard that shows it; the address
+        is on 127.0.0.1 - it opens on the PC itself only."""
+        url, error = self._my_page_link(user)
+        if url is None:
+            return {"ok": False, "error": error}
+        self.store.log_event(user, "my_page_link", "My activity" if self.cfg.workplace_mode else "My time")
+        return {"ok": True, "url": url, "hours": round(self.my_data_links.ttl / 3600)}
 
     def api_my_data(self, token: Optional[str]) -> Optional[dict[str, Any]]:
         """The figures behind a link; None when it is no (valid) link."""

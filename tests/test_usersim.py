@@ -378,11 +378,93 @@ def test_build_request():
 def test_every_action_and_scenario_is_documented():
     assert {"status", "fake_app", "open_url", "wait_for", "kill_agent", "screenshot"} <= set(usersim.ACTIONS)
     assert {"smoke", "classify", "measure", "presence", "blocked_app", "blocked_site", "time_up", "tamper_agent",
-            "security", "workplace_privacy"} == set(usersim.SCENARIOS)
+            "security", "workplace_privacy", "multiseat", "pause", "my_time", "reports", "focus", "agent_required",
+            "bounds", "delta_push", "soak"} == set(usersim.SCENARIOS)
     for name, (_fn, doc, _logged) in usersim.ACTIONS.items():
         assert doc, name
     for name, (_fn, doc) in usersim.SCENARIOS.items():
         assert len(doc) > 40, name
+    with open(os.path.join(ROOT, "tools", "usersim", "README.md"), encoding="utf-8") as fh:
+        readme = fh.read()
+    table = readme.split("## Scenarios")[1].split("## Recipes")[0]
+    for name in usersim.SCENARIOS:                      # the README's table has a row for each
+        assert f"| `{name}" in table, name
+
+
+# -- what the scenarios for 0.8.0 work out -------------------------------------------------
+def test_spans_of_a_day():
+    def span(a, b, kind):
+        return {"from_minute": a, "to_minute": b, "kind": kind, "allowed": kind == "open"}
+
+    day = [span(0, 420, "bedtime"), span(420, 480, "hours"), span(480, 1200, "open"), span(1200, 1440, "bedtime")]
+    assert usersim.spans_problem(day) is None
+    assert usersim.span_at(day, 450)["kind"] == "hours" and usersim.span_at(day, 1439)["kind"] == "bedtime"
+    assert usersim.span_at(day, 1440) is None and usersim.span_at(None, 5) is None
+    assert usersim.spans_problem([]) == "no spans" and usersim.spans_problem(None) == "no spans"
+    assert "a hole at minute 420" in usersim.spans_problem([day[0], day[2], day[3]])
+    assert "an overlap at minute 480" in usersim.spans_problem([day[0], day[1], span(470, 1200, "open"), day[3]])
+    assert "end at minute 1200" in usersim.spans_problem(day[:3])
+    assert "unknown kind" in usersim.spans_problem([span(0, 1440, "nap")])
+    assert "allowed=True" in usersim.spans_problem([dict(span(0, 1440, "bedtime"), allowed=True)])
+    assert "empty span" in usersim.spans_problem([span(0, 0, "open")])
+    assert "without minutes" in usersim.spans_problem([{"kind": "open"}])
+
+
+def test_export_rows():
+    export = {"days": [{"date": "2026-12-11", "total_minutes": 5}, {"date": "2026-12-12", "total_minutes": 7}]}
+    assert usersim.export_day(export, "2026-12-12")["total_minutes"] == 7
+    assert usersim.export_day(export, "2026-12-10") is None and usersim.export_day(None, "2026-12-12") is None
+    assert usersim.csv_rows('date,kind,name,minutes\r\n2026-12-12,app,"a, b",1.5\r\n\r\n') == [
+        ["date", "kind", "name", "minutes"], ["2026-12-12", "app", "a, b", "1.5"]]
+
+
+def test_merging_partial_states():
+    whole = {"type": "state", "pc": {"a": 1}, "users": {"kevin": {"app": "x"}, "anna": {"app": "y"}}}
+    known = usersim.merge_state({}, whole)
+    assert known == {"pc": {"a": 1}, "users": whole["users"]}
+    known = usersim.merge_state(known, {"type": "state", "partial": True, "users": {"kevin": {"app": "z"}},
+                                        "users_all": ["kevin", "anna"]})
+    assert known["pc"] == {"a": 1} and known["users"] == {"kevin": {"app": "z"}, "anna": {"app": "y"}}
+    known = usersim.merge_state(known, {"type": "state", "partial": True, "pc": {"a": 2}, "users": {}, "users_all": ["kevin"]})
+    assert known == {"pc": {"a": 2}, "users": {"kevin": {"app": "z"}}}       # anna is gone
+    assert usersim.merge_state(known, {"type": "state", "pc": {}, "users": {}}) == {"pc": {}, "users": {}}
+
+
+def test_websocket_frames():
+    frame = usersim.ws_frame(0x1, b"hello", mask=b"abcd")
+    assert frame[:2] == bytes([0x81, 0x85]) and frame[2:6] == b"abcd"
+    assert usersim.ws_parse(frame) == (True, 0x1, b"hello", len(frame))
+    assert usersim.ws_parse(frame[:-1]) is None and usersim.ws_parse(b"") is None and usersim.ws_parse(b"\x81") is None
+    for size in (125, 126, 65535, 65536):                               # the three ways a length is written
+        body = bytes(range(256)) * (size // 256 + 1)
+        body = body[:size]
+        mine = usersim.ws_frame(0x2, body)
+        assert usersim.ws_parse(mine + b"more") == (True, 0x2, body, len(mine))
+        server = bytes([0x82]) + (bytes([size]) if size < 126 else bytes([126]) + struct.pack(">H", size)
+                                  if size < 65536 else bytes([127]) + struct.pack(">Q", size)) + body
+        assert usersim.ws_parse(server) == (True, 0x2, body, len(server))
+        assert usersim.ws_parse(server[:5]) is None
+    assert usersim.ws_parse(bytes([0x01, 0x02]) + b"ab") == (False, 0x1, b"ab", 4)      # not the last part
+    assert usersim.ws_accept("dGhlIHNhbXBsZSBub25jZQ==") == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="     # RFC 6455
+
+
+def test_versions_and_soak_phases():
+    assert usersim.version_at_least("0.8.0", 0, 8) and usersim.version_at_least("0.10.1", 0, 8)
+    assert usersim.version_at_least("1.0", 0, 8) and usersim.version_at_least("0.8rc1", 0, 8)
+    assert not usersim.version_at_least("0.7.1", 0, 8) and not usersim.version_at_least(None, 0, 8)
+    assert not usersim.version_at_least("dev", 0, 8) and not usersim.version_at_least("", 0, 8)
+    assert usersim.soak_phase(0, 240, 0, 3) == (0, "use", 0) and usersim.soak_phase(250, 240, 0, 3) == (1, "use", 1)
+    assert usersim.soak_phase(239, 240, 60, 3) == (0, "use", 0) and usersim.soak_phase(241, 240, 60, 3) == (0, "rest", 0)
+    assert usersim.soak_phase(300, 240, 60, 3) == (1, "use", 1) and usersim.soak_phase(900, 240, 60, 3) == (3, "use", 0)
+    samples = [{"t": 0, "at": "a", "ticks": 5, "started": "s"}, {"t": 30, "at": "b", "ticks": 11, "started": "s"},
+               {"t": 130, "at": "c", "ticks": 11, "started": "s"}, {"t": 160, "at": "d", "ticks": 3, "started": "later"}]
+    assert usersim.stalls(samples, "ticks", 60) == [("b", "c", 11)]     # stood still; a restart is no stall
+    assert usersim.stalls(samples, "ticks", 200) == [] and usersim.stalls([], "ticks", 60) == []
+
+
+def test_a_secret_is_never_in_a_result():
+    assert usersim.redact({"secret": "JBSWY3DP", "minutes": 2, "pin": "1234", "pcmole_token": "x"}) == {
+        "secret": "***", "minutes": 2, "pin": "***", "pcmole_token": "***"}
 
 
 # -- the HTTP server, with a stand-in for the simulator -------------------------------------

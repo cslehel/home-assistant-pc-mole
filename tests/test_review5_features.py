@@ -666,8 +666,12 @@ def test_the_page_runs_in_the_right_mode_and_on_its_port():
 
 
 def test_the_port_of_the_page_must_be_its_own():
-    with pytest.raises(ConfigError):
-        Config.from_dict({"time_limits": {"my_time_port": 47392}})      # the API's
+    # on the API's port the page is not served - a warning, not an error: a file from before the
+    # page existed that uses its port for the API must keep loading
+    clash = Config.from_dict({"api": {"port": 47393}})
+    assert clash.time_limits.my_time is False and any("my_time_port" in w for w in clash.warnings)
+    assert Config.from_dict({"time_limits": {"my_time_port": 47392}}).time_limits.my_time is False      # the API's default
+    assert Config.from_dict({"time_limits": {"my_time_port": 47400}}).time_limits.my_time is True
     with pytest.raises(ConfigError):
         Config.from_dict({"time_limits": {"my_time_port": 0}})
     assert Config.from_dict({"time_limits": {"my_time_port": 47392, "my_time": False}}).time_limits.my_time is False

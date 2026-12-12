@@ -941,3 +941,111 @@ time_limits: {users: [{name: kevin, daily_limit_minutes: 60}]}
         whole.close()
         partial.close()
         server.stop()
+
+
+# -- an update must not keep the service from starting ----------------------------------------------------------------
+
+BEFORE_THIS_VERSION = """
+device: {name: TestPC}
+api: {enabled: true, host: 0.0.0.0, token: abcd}
+power: {wol_port: 99999}
+telemetry: {devices_interval_seconds: -1}
+hardware_sensors: {exclude: ['*fan']}
+commands: {broken: {command: null}, fine: {command: "echo hi"}}
+time_limits:
+  users:
+    - {name: kevin, daily_limit_minutes: 60, display_name: [K, evin]}
+"""
+
+
+def test_a_file_an_older_version_ran_with_is_refused_when_it_is_edited_or_checked(tmp_path):
+    path = tmp_path / "config.yaml"
+    path.write_text(BEFORE_THIS_VERSION, encoding="utf-8")
+    with pytest.raises(ConfigError) as error:
+        Config.load(str(path))
+    assert "is not a valid regular expression" in str(error.value) or "too short" in str(error.value) \
+        or "wol_port" in str(error.value) or "command" in str(error.value) or "display_name" in str(error.value)
+    with pytest.raises(ConfigError):
+        Config.from_dict(yaml.safe_load(BEFORE_THIS_VERSION))
+    assert Config.load(str(path), tolerant=True).tolerated        # ... and the next strict load refuses again:
+    with pytest.raises(ConfigError):
+        Config.load(str(path))
+
+
+def test_the_service_starts_with_it_all_the_same_and_says_what_is_wrong(tmp_path):
+    from pcmole.hardening import LAST_GOOD_CONFIG, load_config_or_last_good
+
+    path = tmp_path / "config.yaml"
+    path.write_text(BEFORE_THIS_VERSION, encoding="utf-8")
+    (tmp_path / LAST_GOOD_CONFIG).write_text(BEFORE_THIS_VERSION, encoding="utf-8")     # after an update: the same file
+    cfg, problem = load_config_or_last_good(str(path), str(tmp_path))
+    assert cfg.source_path == str(path)
+    assert "has settings this version no longer accepts" in problem and "check-config" in problem
+    for part in ("api.token is too short", "power.wol_port", "telemetry.devices_interval_seconds", "hardware_sensors.exclude",
+                 "command 'broken'", "display_name"):
+        assert part in problem, part
+    assert "abcd" not in problem                                  # the token itself is not repeated
+    # the limits are what the file says, and what was refused is as it was or safe
+    assert cfg.user_policy("kevin").daily_limits[0] == 60 and cfg.user_policy("kevin").label == "kevin"
+    assert cfg.api.token == "abcd" and cfg.api.host == "0.0.0.0"   # Home Assistant stays connected - and shows the problem
+    assert cfg.power.wol_port == 9 and cfg.telemetry.devices_interval_seconds == 300
+    assert [c.name for c in cfg.commands] == ["fine"]
+    assert len(cfg.tolerated) == 6 and all(any(t in w for w in cfg.warnings) for t in cfg.tolerated)
+    # without a copy at all (a first start after an update that also lost it): the same
+    (tmp_path / LAST_GOOD_CONFIG).unlink()
+    again, problem_again = load_config_or_last_good(str(path), str(tmp_path))
+    assert again.tolerated == cfg.tolerated and problem_again == problem
+
+
+def test_the_orchestrator_reports_it_until_the_file_is_corrected(tmp_path):
+    from pcmole.hardening import load_config_or_last_good
+
+    path = tmp_path / "config.yaml"
+    path.write_text(BEFORE_THIS_VERSION.replace("host: 0.0.0.0", "host: 0.0.0.0, push_interval_seconds: 0"), encoding="utf-8")
+    cfg, problem = load_config_or_last_good(str(path), str(tmp_path))
+    api = FakeApi()
+    orch = Orchestrator(cfg, store=Store(":memory:"), api=api, clock=lambda: datetime(2026, 12, 14, 15, 0))
+    orch.config_problem = problem                                  # (what the service does at its start)
+    for _ in range(4):
+        orch.tick()
+    assert api.pc["degraded"] is True and "no longer accepts" in api.pc["config_problem"]
+    assert ("pc", "config_invalid") in api.events
+    path.write_text("device: {name: TestPC}\napi: {enabled: true, host: 0.0.0.0, token: a-long-enough-token, push_interval_seconds: 0}\n"
+                    "time_limits: {users: [{name: kevin, daily_limit_minutes: 60}]}\n", encoding="utf-8")
+    assert orch.reload_config()["ok"] is True
+    orch.tick()
+    orch.tick()
+    assert orch.config_problem is None and api.pc["degraded"] is False and orch.cfg.tolerated == []
+
+
+def test_what_was_never_accepted_still_keeps_the_last_good_copy_or_the_error(tmp_path):
+    from pcmole.hardening import LAST_GOOD_CONFIG, load_config_or_last_good
+
+    good = "device: {name: TestPC}\ntime_limits: {users: [{name: kevin, daily_limit_minutes: 60}]}\n"
+    path = tmp_path / "config.yaml"
+    path.write_text("mode: neither\n", encoding="utf-8")         # a typing error, not a matter of versions
+    with pytest.raises(ConfigError):
+        load_config_or_last_good(str(path), str(tmp_path))         # nothing to fall back on: as before
+    (tmp_path / LAST_GOOD_CONFIG).write_text(good, encoding="utf-8")
+    cfg, problem = load_config_or_last_good(str(path), str(tmp_path))
+    assert cfg.user_policy("kevin") is not None and "running with the last configuration that worked" in problem
+    assert cfg.tolerated == []
+    # a short token in an *edit* with a good copy at hand: the copy is used, as for any other mistake
+    path.write_text(good + "api: {enabled: true, host: 0.0.0.0, token: abcd}\n", encoding="utf-8")
+    cfg, problem = load_config_or_last_good(str(path), str(tmp_path))
+    assert cfg.api.enabled is False and "too short" in problem and "last configuration that worked" in problem
+    path.write_text(good, encoding="utf-8")
+    assert load_config_or_last_good(str(path), str(tmp_path))[1] is None
+
+
+def test_the_tolerant_way_leaves_nothing_behind_for_the_next_load():
+    import threading as _threading
+
+    from pcmole import config as config_module
+
+    assert getattr(config_module._tolerant, "found", None) is None
+    seen = []
+    worker = _threading.Thread(target=lambda: seen.append(getattr(config_module._tolerant, "found", None)))
+    worker.start()
+    worker.join()
+    assert seen == [None]

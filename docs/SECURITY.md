@@ -263,7 +263,8 @@ network surface (besides the outgoing update check and the mDNS announcement).
   token like an administrator password.
 - A token that can be tried from the network (an `api.host` other than this PC) must be at least
   **12 characters** long; a shorter one is a configuration error. `setup-api` and `api-token` make
-  32 characters.
+  32 characters. (A PC that ran with a shorter one before 0.8.0 still starts with it and reports
+  a *Service problem* until it is replaced: a service that does not start enforces nothing.)
 - The event log says **who asked**: every entry made by a command through the API records which
   token it came with and from which address (`origin`: "admin token from 192.168.1.20"), a request
   from the "My time" page the user it belongs to. "Who gave Kevin two hours" has an answer.

@@ -124,7 +124,7 @@ that are still open.
       hash-pinned build and an upgrade that rolls back (`api.py`,
       `packaging/install.ps1`).
 
-## Added with the fourth review
+## Added with the fourth review (0.8.0)
 - [x] A pause that ends by itself (`pcmole.block` with `minutes` / `until`).
 - [x] Profiles by date (`profile_schedule`).
 - [x] "My time": a page for the limited user, opened from the tray.

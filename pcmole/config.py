@@ -107,6 +107,27 @@ class _WarningCollector(logging.Handler):
             self.texts.append(text[:MAX_WARNING_LENGTH])
 
 
+_tolerant = threading.local()   # .found: a list while a file is read the tolerant way (Config.load(tolerant=True))
+
+
+def _refuse(message: str) -> bool:
+    """Refuse something that versions before 0.8.0 accepted: ``ConfigError``.
+
+    Except when the file is read the tolerant way, which the service does at its start when
+    config.yaml loads no other way (``hardening.load_config_or_last_good``): a file that an
+    older version ran with must not keep the newer one from starting - after an update the
+    "last good" copy is the same file, and a service that does not start enforces nothing.
+    The setting is then noted, the caller goes on with something safe (returns True), and the
+    service reports itself as having a problem until the file is corrected.  check-config, a
+    reload of an edited file and a file written through the API always refuse."""
+    found = getattr(_tolerant, "found", None)
+    if found is None:
+        raise ConfigError(message)
+    log.warning("%s - this is no longer accepted; the service runs all the same, correct the file", message)
+    found.append(message)
+    return True
+
+
 # time_limits.pin_required_for: the kinds of action the parent PIN can guard (see pcmole/pin.py)
 PIN_KINDS = ("grant", "unblock", "disable", "focus", "focus_off", "bedtime", "screenshot", "parent_present")
 DEFAULT_PIN_KINDS = ("grant", "unblock", "disable", "focus", "focus_off", "bedtime", "screenshot")
@@ -1052,6 +1073,9 @@ class Config:
     # what was warned about while this configuration was read (a misspelt setting, a limit
     # written as "off", a site that can never match ...): shown in Home Assistant and by check-config
     warnings: list[str] = field(default_factory=list)
+    # settings this version refuses that were let through because the service was starting
+    # (Config.load(tolerant=True)); empty for a file that loads as it should
+    tolerated: list[str] = field(default_factory=list)
 
     @property
     def workplace_mode(self) -> bool:
@@ -1076,14 +1100,22 @@ class Config:
 
     # -- construction -------------------------------------------------------
     @classmethod
-    def load(cls, path: Optional[str] = None) -> "Config":
+    def load(cls, path: Optional[str] = None, tolerant: bool = False) -> "Config":
+        """Read a configuration file.  ``tolerant``: what versions before 0.8.0 accepted and
+        this one refuses is let through and listed in ``tolerated`` (see ``_refuse``) - for the
+        start of the service only."""
         path = path or default_config_path()
         with open(path, "r", encoding="utf-8") as fh:
             text = fh.read()
+        if tolerant:
+            _tolerant.found = []
         try:
             cfg = cls.from_yaml(text)
+            cfg.tolerated = list(getattr(_tolerant, "found", None) or [])
         except ConfigError as exc:
             raise ConfigError(f"{path}: {exc}") from exc
+        finally:
+            _tolerant.found = None
         cfg.source_path = path
         return cfg
 
@@ -1216,8 +1248,9 @@ class Config:
         elif not isinstance(users_raw, (list, tuple)):
             # "users: kevin" is text, and text is a sequence of letters: it used to become the
             # users k, e, v, i and n
-            raise ConfigError(f"time_limits.users must be a list of users (got {users_raw!r}); "
-                              "write \"users:\" and one \"- name: ...\" line per user below it")
+            _refuse(f"time_limits.users must be a list of users (got {users_raw!r}); "
+                    "write \"users:\" and one \"- name: ...\" line per user below it")
+            users_raw = [str(users_raw)]   # (tolerated at the start of the service: one user of that name)
         seen: set[str] = set()
         slugs: dict[str, str] = {}
         for item in users_raw:
@@ -1247,8 +1280,8 @@ class Config:
             cmd = _fill(CustomCommand, item, required=("name", "command"))
             if not isinstance(cmd.command, str) or not cmd.command.strip():
                 # "command:" with nothing after it loaded, and the button then did nothing
-                raise ConfigError(f"command {cmd.name!r}: 'command' must be the command line to run "
-                                  f"(got {cmd.command!r})")
+                _refuse(f"command {cmd.name!r}: 'command' must be the command line to run (got {cmd.command!r})")
+                continue   # (tolerated at the start of the service: the command is left out)
             if cmd.run_as not in ("system", "user"):
                 raise ConfigError(f"command {cmd.name!r}: run_as must be system or user")
             cfg.commands.append(cmd)
@@ -1285,8 +1318,8 @@ class Config:
                         raise re.error("not text")
                     re.compile(pattern, re.I)
                 except re.error as exc:
-                    raise ConfigError(f"hardware_sensors.{key}: {pattern!r} is not a valid "
-                                      f"regular expression ({exc})") from None
+                    # (tolerated at the start of the service: the sensor filter leaves the pattern out)
+                    _refuse(f"hardware_sensors.{key}: {pattern!r} is not a valid regular expression ({exc})")
 
         if cfg.screenshots.format not in ("jpeg", "png"):
             raise ConfigError("screenshots.format must be jpeg or png")
@@ -1316,9 +1349,9 @@ class Config:
                 if value and len(value) < MIN_NETWORK_TOKEN_LENGTH:
                     # a four-letter token on the LAN is a real risk, throttling or not - and a long
                     # one costs nobody anything (setup-api and api-token make 32 characters)
-                    raise ConfigError(f"api.{name} is too short ({len(value)} characters) for an API that can be reached "
-                                      f"from the network: at least {MIN_NETWORK_TOKEN_LENGTH} "
-                                      f"('pcmole api-token' prints a good one)")
+                    _refuse(f"api.{name} is too short ({len(value)} characters) for an API that can be reached "
+                            f"from the network: at least {MIN_NETWORK_TOKEN_LENGTH} "
+                            f"('pcmole api-token' prints a good one)")
             if len(cfg.api.token) < 16:
                 log.warning("api.token is short (%d characters) for an API that can be reached from the network; "
                             "use at least 16", len(cfg.api.token))
@@ -1346,7 +1379,11 @@ class Config:
         if not 1 <= tl.my_time_port <= 65535:
             raise ConfigError(f"time_limits.my_time_port must be between 1 and 65535 (got {tl.my_time_port!r})")
         if tl.my_time and tl.my_time_port in (cfg.api.port, cfg.agent.ipc_port):
-            raise ConfigError(f"time_limits.my_time_port ({tl.my_time_port}) must differ from api.port and agent.ipc_port")
+            # (a warning, not an error: the page is new and on by default, and a file from before
+            # that happens to use its port for the API must keep loading)
+            log.warning("time_limits.my_time_port (%s) is the port of the API or of the agents: the \"My time\" page "
+                        "is not served - give it a port of its own", tl.my_time_port)
+            tl.my_time = False
         if tl.offline_codes.enabled and not tl.my_time:
             log.warning("time_limits.offline_codes: the codes are typed into the \"My time\" page, which is "
                         "switched off (time_limits.my_time: false) - they cannot be used")
@@ -1950,7 +1987,8 @@ def parse_user_policy(item: dict[str, Any], defaults: dict[str, Any], shared: Op
     where = f"user {name!r}"
     display_name = merged.get("display_name")
     if isinstance(display_name, (dict, list, tuple, set, bool)):
-        raise ConfigError(f"{where}: display_name must be text (got {display_name!r})")
+        _refuse(f"{where}: display_name must be text (got {display_name!r})")
+        display_name = None   # (tolerated at the start of the service: the account's name is shown)
     # (a number - "display_name: 7" - is somebody's name all the same: it is shown as text)
     policy.display_name = None if display_name is None else (str(display_name).strip() or None)
     policy.unlimited = _yes_no(merged.get("unlimited"), False, f"{where}: unlimited")
@@ -2064,12 +2102,23 @@ _RANGES = (
 )
 
 
+# ranges that versions before 0.8.0 did not check: refused through _refuse (see there)
+_NEW_RANGES = frozenset({("power", "wol_port"), ("telemetry", "devices_interval_seconds"),
+                         ("telemetry", "printers_interval_seconds"), ("agent", "audio_poll_seconds"),
+                         ("agent", "media_poll_seconds")})
+
+
 def _check_ranges(cfg: "Config") -> None:
     for section, key, low, high in _RANGES:
-        value = getattr(getattr(cfg, section), key)
+        part = getattr(cfg, section)
+        value = getattr(part, key)
         if (low is not None and value < low) or (high is not None and value > high):
             bounds = f"at least {low}" if high is None else f"between {low} and {high}"
-            raise ConfigError(f"{section}.{key} must be {bounds} (got {value!r})")
+            message = f"{section}.{key} must be {bounds} (got {value!r})"
+            if (section, key) not in _NEW_RANGES:
+                raise ConfigError(message)
+            _refuse(message)
+            setattr(part, key, getattr(type(part)(), key))   # (tolerated at the start of the service: the default)
     if cfg.activity.away_seconds < cfg.activity.idle_seconds:
         raise ConfigError(f"activity.away_seconds ({cfg.activity.away_seconds}) must be at least "
                           f"activity.idle_seconds ({cfg.activity.idle_seconds}): away comes after idle")

@@ -540,8 +540,14 @@ def load_config_or_last_good(config_path: str, folder: str) -> tuple[Any, Option
     wrong with the file when the copy was used instead.  A typing error in
     ``config.yaml`` then costs the last edit, not the time limits.  The copy is
     used as if it were the file itself (``source_path`` stays the real path), so
-    correcting the file is picked up like any other change.  With no copy to fall
-    back on the original error is raised.
+    correcting the file is picked up like any other change.
+
+    After an update the copy is no help when the *new version* is what refuses the file: the
+    copy is the same file.  Then - and when there is no copy - the file is read once more the
+    tolerant way (``Config.load(tolerant=True)``): what older versions accepted and this one
+    refuses (a short API token, say) is let through, and ``problem`` names it.  The limits
+    are enforced; the file has to be corrected before it can be edited again.  Only when
+    that does not load either is the original error raised.
     """
     from .config import Config
 
@@ -549,13 +555,20 @@ def load_config_or_last_good(config_path: str, folder: str) -> tuple[Any, Option
         cfg = Config.load(config_path)
     except Exception as exc:  # noqa: BLE001 - not there, not YAML, not valid: all the same here
         fallback = os.path.join(folder, LAST_GOOD_CONFIG)
-        if not os.path.isfile(fallback):
-            raise
+        if os.path.isfile(fallback):
+            try:
+                cfg = Config.load(fallback)
+            except Exception:  # noqa: BLE001 - the copy is no better (the same file after an update)
+                cfg = None
+            if cfg is not None:
+                cfg.source_path = config_path
+                return cfg, f"{config_path} could not be loaded ({exc}); running with the last configuration that worked"
         try:
-            cfg = Config.load(fallback)
-        except Exception:  # noqa: BLE001 - the copy is no better: report the real file's problem
+            cfg = Config.load(config_path, tolerant=True)
+        except Exception:  # noqa: BLE001 - not a matter of what this version no longer accepts
             raise exc from None
-        cfg.source_path = config_path
-        return cfg, f"{config_path} could not be loaded ({exc}); running with the last configuration that worked"
+        log.error("%s is not accepted by this version (%s); the service starts all the same", config_path, exc)
+        return cfg, (f"{config_path} has settings this version no longer accepts ({'; '.join(cfg.tolerated)}); the "
+                     "service runs all the same - correct the file (check-config says what is wrong)")
     remember_good_config(config_path, folder)
     return cfg, None

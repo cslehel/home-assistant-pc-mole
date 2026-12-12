@@ -985,6 +985,10 @@ class CommandsMixin:
             self._perform_resync()
         elif action == "clear_tamper":
             result = self._clear_tamper(user, pin)   # without a user: everybody's
+        elif action == "my_page_link":
+            if (err := need_user()):
+                return err
+            result = self.my_page_link(user)
         elif action == "time_request_answer":
             if (err := need_user()):
                 return err

@@ -527,6 +527,8 @@ class PayloadsMixin:
             "config": self.cfg.source_path,
             "block_method": self.cfg.time_limits.block_method,
             "multiseat": self._multiseat(),
+            # what happens to a seat whose agent stays away: "off", "lock" or "logoff"
+            "agent_required": self.cfg.agent.required,
             # the zone the service keeps to: configured, else pinned at the first run (_pin_zone)
             "time_zone": self.cfg.time_limits.time_zone
                          or (f"{self._pinned_zone} (pinned)" if self._own_clock and self._pinned_zone else "local"),

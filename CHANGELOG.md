@@ -6,9 +6,29 @@ section of the version being tagged as the release notes.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-12
+
 From the fourth full review: every defect it found is fixed, and most of what it suggested is
 done (`docs/REVIEW-2026-12-ISSUES.md`, `docs/REVIEW-2026-12-SUGGESTIONS.md`). Python 3.11 is now the
 oldest supported version.
+
+### Install
+
+- **Standalone Windows version:** update from the *PC Mole update* entity in
+  Home Assistant - or, on a PC that still runs PC Link, from its *PC Link
+  update* entity (`PCLink-0.8.0-windows-x64.zip` below is the package under
+  the name PC Link's updater looks for) - or download
+  `pcmole-0.8.0-windows-x64.zip` below, right-click it, choose **Properties**,
+  tick **Unblock**, extract it and run **install.cmd**. Details:
+  [installation guide](https://github.com/cslehel/home-assistant-pc-mole/blob/main/docs/INSTALL.md).
+- **Home Assistant:** update the integration through HACS and restart Home
+  Assistant: the repairs, the *Configuration warnings* sensor, a pause with an
+  end and the lighter connection are in the integration. The PC and the
+  integration can be updated in either order.
+- **Before you update**, read the
+  [upgrade notes](https://github.com/cslehel/home-assistant-pc-mole/blob/main/docs/HOMEASSISTANT.md#upgrade-notes):
+  an API token shorter than 12 characters keeps working but is reported until
+  it is replaced, and limited users get a "My time" page in the tray.
 
 ### Added
 
@@ -52,6 +72,18 @@ oldest supported version.
   from which address (`origin` in `GET /api/events`).
 - Device triggers for `pcmole_update_available`, `blocklist_changed` and `rules_changed`: every
   event the PC announces has one now.
+- **The user simulator tests what is new** (`tools/usersim`, 1.1.0). Scenarios for a multiseat
+  seat (`multiseat`: what Windows says about the sessions next to what PC Mole makes of them -
+  for ASTER and Hydra Multi-Seat), a pause that ends by itself (`pause`), the "My time" page with
+  a code from a secret (`my_time`), the day's schedule and the export (`reports`), focus mode
+  (`focus`), `agent.required` (`agent_required`), the bounds of minutes (`bounds`), pushes with
+  changes only (`delta_push`) - and a long run of up to twelve hours that watches the service's
+  health, its counting and its agent (`soak`). `smoke`, `blocked_app`, `blocked_site` and
+  `security` look at what 0.8.0 added. The scenarios themselves are run by the test suite against
+  the service on a simulated PC.
+- `{"action": "my_page_link", "user": ...}` makes a link to a user's "My time" / "My activity"
+  page for a token that may send commands (for tests that drive the page), and the service info
+  says what `agent.required` is set to.
 
 ### Reliability
 
@@ -69,6 +101,12 @@ oldest supported version.
 - **A `config.yaml` that stops loading while the service runs is reported** like one that does
   not load at the start: *Service problem*, the `config_invalid` event, a repair - until a file
   that loads is there. The settings from before stay in force.
+- **An update never keeps the service from starting over a setting the new version refuses.**
+  What earlier versions accepted and this one does not - a short API token, a port that is none,
+  a command without a command line - is refused when the file is checked or edited, but at the
+  start of the service it is let through and reported (*Service problem*, with the settings
+  named): after an update the "last good" copy is the same file, and a service that does not
+  start enforces nothing.
 
 ### Changed
 
@@ -80,7 +118,8 @@ oldest supported version.
   `focus.allow_unknown_sites` keeps such pages.
 - **A token that can be tried from the network must be at least 12 characters long**; a shorter
   `api.token`, `read_token` or `admin_token` on a non-loopback `api.host` is a configuration
-  error. (`setup-api` and `api-token` make 32.)
+  error. (`setup-api` and `api-token` make 32.) A PC that was running with a shorter one keeps
+  running after the update and reports it - see *Reliability*.
 - **Minutes that come through the API are bounded where they are stored**: a bonus to a day
   either way, a daily limit and a bedtime extension to a day, a weekly limit to a week.
 - **A grant that is not enough no longer restarts the minute of grace**: a user who is still out

@@ -26,7 +26,7 @@ documentation for each are in the working tree (nothing was committed).
 | A linter and a type checker | done; mypy starts leniently | `pyproject.toml`, `test.yml`: `lint` |
 | Bounds for numbers that come through the API (D-04) | done | `timekeeper.py`, `rules.py` |
 | A timed pause | done | `pcmole.block` with `minutes` / `until` |
-| A minimum length for a token reachable from the network | done (12 characters; an error) | `config.py` |
+| A minimum length for a token reachable from the network | done (12 characters; an error when the file is checked or edited - a PC that ran with a shorter one still starts after the update and reports it) | `config.py`, `hardening.load_config_or_last_good` |
 | Report who is asking | done | `events.origin`, `Store.said_by` |
 | Keep the previous config.yaml when the API replaces it | **not done** (not chosen) | |
 | Account changes off the main loop | done | `blockworker.py` |

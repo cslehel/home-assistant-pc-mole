@@ -617,12 +617,15 @@ PC it was made on), so it is refused for the "all PCs" device.
 
 ## Upgrade notes
 
-- **The version after 0.7.1** - the PC and the integration can be updated in either order:
+- **0.8.0** - the PC and the integration can be updated in either order:
   - An `api.token` (or read / admin token) shorter than **12 characters** on an API that is
-    reachable from the network is now a configuration error. A PC with such a token keeps
-    running on its last working configuration and says so (*Service problem*, a repair);
+    reachable from the network is now a configuration error. A PC that was running with such
+    a token keeps running with it after the update - the limits are enforced, Home Assistant
+    stays connected - and says so (*Service problem*, a repair that names the setting), but
+    its `config.yaml` is refused at the next edit until the token is longer.
     `pcmole.exe setup-api` or `api-token` makes a new one, which then has to be entered in the
-    integration again (*Reconfigure*).
+    integration again (*Reconfigure*). The same goes for the few other settings this version
+    is stricter about (`pcmole.exe check-config` names them).
   - Limited users get **My time** in the tray, served on `127.0.0.1:47393`
     (`time_limits.my_time`, `my_time_port`).
   - In focus mode a page whose website is only known from its **window title** is no longer

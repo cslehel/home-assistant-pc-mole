@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import hmac
 import ipaddress
 import json
@@ -52,7 +53,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-VERSION = "1.0.1"
+VERSION = "1.1.0"
 APP_NAME = "pcmole-usersim"
 DEFAULT_PORT = 47400
 PORT_TRIES = 10
@@ -477,7 +478,7 @@ def judge(deltas: dict, key: str, want: Any, elapsed_min: float, tolerance: floa
     return ok, f"{key}: {got:+.1f} min, expected {target:+.1f} \u00b1 {tolerance:.1f}"
 
 
-SECRET_KEYS = ("token", "pcmole_token", "pin", "password")
+SECRET_KEYS = ("token", "pcmole_token", "pin", "password", "secret")
 
 
 def redact(params: Any) -> Any:
@@ -555,6 +556,180 @@ def local_ipv4s() -> list:
     except OSError:
         pass
     return rank_ipv4s([ip for ip in ips if not ip.startswith("127.") and not ip.startswith("169.254.")], default)
+
+
+# -- what the 0.8.0 scenarios work out (pure: tested in tests/test_usersim.py) -------------------
+
+HYDRA_FLAG = "hydra-armed.flag"      # in %SystemRoot% while Hydra Multi-Seat's seats are on
+HYDRA_SERVICE = "hydra-service"
+ASTER_STATION = "multiseat"          # ASTER's station name for every workplace after the first
+WTS_STATES = {0: "active", 1: "connected", 2: "connected", 3: "other", 4: "disconnected", 5: "idle",
+              6: "listen", 7: "reset", 8: "down", 9: "init"}
+
+
+def expected_seat(state: str, station: str, hydra: bool) -> Optional[str]:
+    """What PC Mole (``multiseat.mode: auto``) should take a session for that Windows lists in
+    ``state`` on ``station``: "aster", "hydra" or None (no multiseat seat).  The same rule as
+    ``pcmole.winsessions.multiseat_seat`` - a test holds the two together."""
+    if state != "disconnected":
+        return None
+    name = (station or "").strip().lower()
+    if name == ASTER_STATION:
+        return "aster"
+    if hydra and not name.startswith("rdp"):
+        return "hydra"
+    return None
+
+
+def totp_code(secret: str, at: float, step: int = 30, digits: int = 6) -> str:
+    """The code an authenticator app shows for ``secret`` (base32) at the time ``at`` (RFC 6238, SHA-1)."""
+    text = "".join(str(secret).split()).replace("-", "").upper()
+    key = base64.b32decode(text + "=" * (-len(text) % 8))
+    digest = hmac.new(key, struct.pack(">Q", int(at // step)), hashlib.sha1).digest()
+    offset = digest[-1] & 0x0F
+    number = struct.unpack(">I", digest[offset:offset + 4])[0] & 0x7FFFFFFF
+    return str(number % 10 ** digits).zfill(digits)
+
+
+def spans_problem(spans: Any) -> Optional[str]:
+    """What is wrong with a day's spans (``GET /api/users/<user>/schedule``), or None: they must
+    cover 00:00-24:00 without a hole or an overlap, each of a known kind, open or not as its kind says."""
+    if not isinstance(spans, list) or not spans:
+        return "no spans"
+    at = 0
+    for span in spans:
+        if not isinstance(span, dict):
+            return f"not a span: {span!r}"
+        start, end, kind = span.get("from_minute"), span.get("to_minute"), span.get("kind")
+        if not isinstance(start, (int, float)) or not isinstance(end, (int, float)):
+            return f"a span without minutes: {span!r}"
+        if start != at:
+            return f"{'a hole' if start > at else 'an overlap'} at minute {at} (the next span starts at {start})"
+        if end <= start:
+            return f"an empty span at minute {start}"
+        if kind not in ("open", "bedtime", "hours"):
+            return f"unknown kind {kind!r}"
+        if bool(span.get("allowed")) != (kind == "open"):
+            return f"the {kind} span at minute {start} says allowed={span.get('allowed')!r}"
+        at = end
+    return None if at == 1440 else f"the spans end at minute {at}, not at 1440"
+
+
+def span_at(spans: Any, minute: float) -> Optional[dict]:
+    for span in spans if isinstance(spans, list) else []:
+        if isinstance(span, dict) and span.get("from_minute", 0) <= minute < span.get("to_minute", 0):
+            return span
+    return None
+
+
+def export_day(export: Any, day: str) -> Optional[dict]:
+    """The row of ``day`` (ISO date) in an export, or None."""
+    for row in dig(export, "days", []) or []:
+        if isinstance(row, dict) and row.get("date") == day:
+            return row
+    return None
+
+
+def csv_rows(text: Any) -> list:
+    """An export as CSV, read back: a list of ``[date, kind, name, minutes]`` rows (the header first)."""
+    import csv
+    import io
+
+    return [row for row in csv.reader(io.StringIO(str(text))) if row]
+
+
+def merge_state(known: dict, message: dict) -> dict:
+    """The state after a ``state`` push, as a client that asked for changes only keeps it
+    (``/api/ws?delta=1``): a whole state replaces everything; a partial one brings the parts that
+    changed, and a user the PC no longer lists (``users_all``) goes."""
+    if message.get("partial") is not True:
+        return {"pc": message.get("pc") or {}, "users": dict(message.get("users") or {})}
+    users = {**(known.get("users") or {}), **(message.get("users") or {})}
+    names = message.get("users_all")
+    if isinstance(names, list):
+        users = {u: s for u, s in users.items() if u in names}
+    return {"pc": message["pc"] if isinstance(message.get("pc"), dict) else (known.get("pc") or {}), "users": users}
+
+
+def version_at_least(text: Any, *want: int) -> bool:
+    """Is the version ``text`` ("0.8.0", "0.10.1-rc1") at least ``want`` (0, 8)?  False for what is no version."""
+    numbers = []
+    for part in str(text or "").split(".")[:len(want)]:
+        digits = "".join(ch for ch in part[:6] if ch.isdigit()) if part[:1].isdigit() else ""
+        if not digits:
+            return False
+        numbers.append(int(part[:len(digits)]) if part[:len(digits)].isdigit() else int(digits))
+    return bool(numbers) and tuple(numbers) + (0,) * (len(want) - len(numbers)) >= tuple(want)
+
+
+WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+
+def ws_accept(key: str) -> str:
+    return base64.b64encode(hashlib.sha1((key + WS_MAGIC).encode("ascii")).digest()).decode("ascii")
+
+
+def ws_frame(opcode: int, payload: bytes = b"", mask: Optional[bytes] = None) -> bytes:
+    """One final WebSocket frame as a client sends it (masked; ``mask``: four bytes, random when left out)."""
+    mask = mask if mask is not None else secrets.token_bytes(4)
+    n = len(payload)
+    head = bytes([0x80 | (opcode & 0x0F)])
+    if n < 126:
+        head += bytes([0x80 | n])
+    elif n < 65536:
+        head += bytes([0x80 | 126]) + struct.pack(">H", n)
+    else:
+        head += bytes([0x80 | 127]) + struct.pack(">Q", n)
+    return head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+
+
+def ws_parse(buffer: bytes) -> Optional[tuple]:
+    """The first frame in ``buffer``: ``(fin, opcode, payload, bytes used)``; None while it is incomplete."""
+    if len(buffer) < 2:
+        return None
+    fin, opcode = bool(buffer[0] & 0x80), buffer[0] & 0x0F
+    masked, n = bool(buffer[1] & 0x80), buffer[1] & 0x7F
+    at = 2
+    if n == 126:
+        if len(buffer) < 4:
+            return None
+        n, at = struct.unpack(">H", buffer[2:4])[0], 4
+    elif n == 127:
+        if len(buffer) < 10:
+            return None
+        n, at = struct.unpack(">Q", buffer[2:10])[0], 10
+    mask = b""
+    if masked:
+        if len(buffer) < at + 4:
+            return None
+        mask, at = buffer[at:at + 4], at + 4
+    if len(buffer) < at + n:
+        return None
+    payload = buffer[at:at + n]
+    if masked:
+        payload = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    return fin, opcode, payload, at + n
+
+
+def soak_phase(elapsed: float, use_seconds: float, rest_seconds: float, items: int) -> tuple:
+    """Where a soak run is ``elapsed`` seconds in: ``(cycle, "use" | "rest", item)``.  A cycle is
+    ``use_seconds`` at one of ``items`` things in turn, then ``rest_seconds`` without input."""
+    cycle_len = max(1.0, use_seconds + rest_seconds)
+    cycle = int(elapsed // cycle_len)
+    resting = rest_seconds > 0 and (elapsed - cycle * cycle_len) >= use_seconds
+    return cycle, "rest" if resting else "use", cycle % max(1, items)
+
+
+def stalls(samples: list, key: str, limit: float) -> list:
+    """Pairs of neighbouring samples between which ``key`` did not grow although more than
+    ``limit`` seconds passed (a counter of rounds that stood still: the service hung)."""
+    out = []
+    for before, after in zip(samples, samples[1:]):
+        a, b = before.get(key), after.get(key)
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)) and b <= a \
+                and after.get("t", 0) - before.get("t", 0) > limit and before.get("started") == after.get("started"):
+            out.append((before.get("at"), after.get("at"), a))
+    return out
 
 
 # =============================================================================================
@@ -756,6 +931,9 @@ if IS_WIN:
         _fields_ = [("Data1", wintypes.DWORD), ("Data2", wintypes.WORD), ("Data3", wintypes.WORD),
                     ("Data4", ctypes.c_ubyte * 8)]
 
+    class WTS_SESSION_INFOW(ctypes.Structure):
+        _fields_ = [("SessionId", wintypes.DWORD), ("pWinStationName", wintypes.LPWSTR), ("State", ctypes.c_int)]
+
     GUID_CONSOLE_DISPLAY_STATE = GUID(0x6FE69556, 0x704A, 0x47A0, (ctypes.c_ubyte * 8)(0x8F, 0x24, 0xC2, 0x8D, 0x93, 0x6F, 0xDA, 0x47))
 
     def _bind(dll: Any, name: str, restype: Any, *argtypes: Any, optional: bool = False) -> None:
@@ -871,6 +1049,10 @@ if IS_WIN:
     # wtsapi32, ntdll, shell32
     _bind(_wts, "WTSRegisterSessionNotification", B, HW, D)
     _bind(_wts, "WTSUnRegisterSessionNotification", B, HW)
+    _bind(_wts, "WTSEnumerateSessionsW", B, H, D, D, ctypes.POINTER(ctypes.POINTER(WTS_SESSION_INFOW)), PD)
+    _bind(_wts, "WTSQuerySessionInformationW", B, H, D, I, ctypes.POINTER(ctypes.c_void_p), PD)
+    _bind(_wts, "WTSFreeMemory", None, ctypes.c_void_p)
+    _bind(_k32, "WTSGetActiveConsoleSessionId", D)
     _bind(_nt, "NtSuspendProcess", ctypes.c_long, H)
     _bind(_nt, "NtResumeProcess", ctypes.c_long, H)
     _bind(_sh32, "ShellExecuteW", H, HW, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR, I)
@@ -1524,6 +1706,45 @@ def my_session() -> int:
     return session_of(os.getpid()) or 0 if IS_WIN else 0
 
 
+def _wts_text(session_id: int, what: int) -> Optional[str]:
+    buf, size = ctypes.c_void_p(), wintypes.DWORD()
+    if not w.WTSQuerySessionInformationW(None, session_id, what, ctypes.byref(buf), ctypes.byref(size)):
+        return None
+    try:
+        return ctypes.wstring_at(buf.value) if buf.value else ""
+    finally:
+        w.WTSFreeMemory(buf)
+
+
+def windows_sessions() -> list:
+    """The logon sessions as Windows lists them to this account (what ``query session`` shows):
+    ``{"id", "station", "state", "user"}``; ``user`` is None where Windows does not tell this account."""
+    if not IS_WIN:
+        return []
+    rows, count = ctypes.POINTER(WTS_SESSION_INFOW)(), wintypes.DWORD()
+    if not w.WTSEnumerateSessionsW(None, 0, 1, ctypes.byref(rows), ctypes.byref(count)):
+        return []
+    try:
+        out = []
+        for i in range(count.value):
+            row = rows[i]
+            sid = int(row.SessionId)
+            out.append({"id": sid, "station": row.pWinStationName or "", "state": WTS_STATES.get(row.State, str(row.State)),
+                        "user": _wts_text(sid, 5)})   # WTSUserName
+        return out
+    finally:
+        w.WTSFreeMemory(rows)
+
+
+def hydra_signs() -> dict:
+    """What says that Hydra Multi-Seat is on, as PC Mole looks for it: its flag file in the
+    Windows folder, or its running service."""
+    flag = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), HYDRA_FLAG)
+    service = service_probe(HYDRA_SERVICE) if IS_WIN else {"installed": None}
+    return {"flag": os.path.exists(flag), "flag_path": flag, "service_installed": service.get("installed"),
+            "service_state": service.get("state"), "on": os.path.exists(flag) or service.get("state") == "running"}
+
+
 class NotificationWatcher:
     """New toast notifications of this user, read from Windows' notification database.
 
@@ -1599,8 +1820,9 @@ class PcmoleClient:
                                                    urllib.request.HTTPSHandler(context=ctx))
 
     def raw(self, method: str, url: str, body: Any = None, token: Optional[str] = None,
-            timeout: Optional[float] = None) -> tuple:
-        """``(status, parsed body)``; status 0 when nothing answered."""
+            timeout: Optional[float] = None, text_limit: int = 4000) -> tuple:
+        """``(status, parsed body)``; status 0 when nothing answered.  A body that is no JSON
+        comes back as text, its first ``text_limit`` characters."""
         headers = {"Accept": "application/json"}
         if token:
             headers["Authorization"] = f"Bearer {token}"
@@ -1620,7 +1842,7 @@ class PcmoleClient:
         try:
             return status, json.loads(raw.decode("utf-8"))
         except ValueError:
-            return status, raw.decode("utf-8", "replace")[:4000]
+            return status, raw.decode("utf-8", "replace")[:text_limit]
 
     def base(self) -> Optional[str]:
         if self.url:
@@ -1633,11 +1855,103 @@ class PcmoleClient:
         return None
 
     def request(self, method: str, path: str, body: Any = None, auth: bool = True,
-                timeout: Optional[float] = None) -> tuple:
+                timeout: Optional[float] = None, text_limit: int = 4000) -> tuple:
         base = self.base()
         if not base:
             return 0, "PC Mole's API does not answer on this PC (127.0.0.1:47392)"
-        return self.raw(method, base + path, body, self.token if auth else None, timeout)
+        return self.raw(method, base + path, body, self.token if auth else None, timeout, text_limit)
+
+
+class StateSocket:
+    """PC Mole's WebSocket (``/api/ws``) as far as a scenario needs it: it reads what is pushed.
+    With ``delta`` it asks for changes only, as the Home Assistant integration does."""
+
+    def __init__(self, base: str, token: Optional[str] = None, delta: bool = True, timeout: float = 10.0):
+        u = urllib.parse.urlsplit(base)
+        host = u.hostname or "127.0.0.1"
+        port = u.port or (443 if u.scheme == "https" else 80)
+        sock: Any = socket.create_connection((host, port), timeout=timeout)
+        if u.scheme == "https":
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            sock = ctx.wrap_socket(sock, server_hostname=host)
+        self.sock = sock
+        self._buffer = b""
+        self._parts: list = []
+        key = base64.b64encode(secrets.token_bytes(16)).decode("ascii")
+        lines = [f"GET /api/ws{'?delta=1' if delta else ''} HTTP/1.1", f"Host: {host}:{port}", "Upgrade: websocket",
+                 "Connection: Upgrade", f"Sec-WebSocket-Key: {key}", "Sec-WebSocket-Version: 13"]
+        if token:
+            lines.append(f"Authorization: Bearer {token}")
+        try:
+            sock.sendall(("\r\n".join(lines) + "\r\n\r\n").encode("ascii"))
+            head = b""
+            while b"\r\n\r\n" not in head:
+                chunk = sock.recv(4096)
+                if not chunk:
+                    raise ValueError("PC Mole closed the connection instead of opening the WebSocket")
+                head += chunk
+                if len(head) > 65536:
+                    raise ValueError("no end of the answer's header")
+            head, self._buffer = head.split(b"\r\n\r\n", 1)
+            text = head.decode("latin-1")
+            status = text.split("\r\n", 1)[0]
+            if " 101 " not in status + " ":
+                raise ValueError(f"no WebSocket: {status}")
+            if ws_accept(key).lower() not in text.lower():
+                raise ValueError("the answer does not belong to this request (Sec-WebSocket-Accept)")
+        except Exception:
+            self.close()
+            raise
+
+    def read(self, timeout: float = 5.0) -> Any:
+        """The next message (parsed JSON); None when none came within ``timeout``.
+        ``ConnectionError`` when PC Mole closed the connection."""
+        deadline = time.monotonic() + timeout
+        while True:
+            frame = ws_parse(self._buffer)
+            if frame is not None:
+                fin, opcode, payload, used = frame
+                self._buffer = self._buffer[used:]
+                if opcode == 0x8:
+                    code = struct.unpack(">H", payload[:2])[0] if len(payload) >= 2 else None
+                    raise ConnectionError(f"PC Mole closed the WebSocket (code {code})")
+                if opcode == 0x9:
+                    self.sock.sendall(ws_frame(0xA, payload))
+                    continue
+                if opcode in (0x0, 0x1, 0x2):
+                    self._parts.append(payload)
+                    if fin:
+                        data, self._parts = b"".join(self._parts), []
+                        try:
+                            return json.loads(data.decode("utf-8"))
+                        except ValueError:
+                            return data.decode("utf-8", "replace")
+                continue
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return None
+            self.sock.settimeout(max(0.05, left))
+            try:
+                chunk = self.sock.recv(65536)
+            except (socket.timeout, ssl.SSLWantReadError):
+                return None
+            except OSError as exc:
+                raise ConnectionError(f"the WebSocket broke: {exc}")
+            if not chunk:
+                raise ConnectionError("PC Mole closed the connection")
+            self._buffer += chunk
+
+    def close(self) -> None:
+        try:
+            self.sock.sendall(ws_frame(0x8, struct.pack(">H", 1000)))
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.sock.close()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # =============================================================================================
@@ -3167,8 +3481,9 @@ def _user_feedback(sim: Simulator, run: ScenarioRun, seq0: int, required: bool, 
 
 @scenario("smoke")
 def sc_smoke(sim: Simulator, run: ScenarioRun, p: dict) -> None:
-    """Is everything in place? The session, PC Mole's agent and API, this user in PC Mole's state,
-    presence turning active with input, and the program in front being seen. [timeout=45] About a minute."""
+    """Is everything in place? The session, PC Mole's agent and API, the service's health (degraded, the
+    database, what config.yaml is warned about), this user in PC Mole's state, presence turning active with
+    input, and the program in front being seen. [timeout=45] About a minute."""
     timeout = _num(p, "timeout", 45, 5, 300)
     run.check("runs in a user's desktop session", bool(sim.session_id), f"session {sim.session_id}, user {sim.user}")
     sim._check_agent()
@@ -3192,6 +3507,21 @@ def sc_smoke(sim: Simulator, run: ScenarioRun, p: dict) -> None:
                 run.check("the service is not degraded", False, json.dumps(health)[:800])
         run.data["mode"] = sim.pcmole_mode()
         run.note(f"PC Mole mode: {run.data['mode'] or 'unknown (the API refused /api/status without a token)'}")
+        status, st = sim.pcmole.request("GET", "/api/status")
+        if status == 200 and isinstance(st, dict):
+            run.data["service_info"] = {k: dig(st, ["service_info", k]) for k in (
+                "version", "started", "multiseat", "agent_required", "block_method", "time_zone", "restart_needed")}
+            if st.get("config_problem"):
+                run.check("config.yaml loads", False, st.get("config_problem"))
+            down = dig(st, "health.not_started") or {}
+            if down:
+                run.check("every part of the service started", False, "; ".join(f"{k}: {v}" for k, v in down.items()))
+            if dig(st, "health.database") is not None:
+                run.check("the database is in order", dig(st, "health.database") == "ok", dig(st, "health.database"))
+            if "config_warnings" in st:
+                warned = dig(st, "config_warning_details.warnings", []) or []
+                run.check("config.yaml has no warnings", not st.get("config_warnings"),
+                          "; ".join(str(x) for x in warned[:5]) or "none", severity="warn")
         key, payload, why = sim.me()
         run.check("this user is in PC Mole's state", key is not None, why or f"as {key!r}, managed={payload.get('managed')}")
         if payload:
@@ -3444,6 +3774,8 @@ def sc_blocked_app(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     else:
         run.check(f"still running after {timeout:g} s", not ev, ev.get("meaning") if ev else "running")
     _check_close_logged(sim, run, t0, key, name, expect == "closed")
+    if expect == "closed" and ev:
+        _check_closed_reason(sim, run, name)
     _user_feedback(sim, run, seq0, expect == "closed", t0=t0)
     locks = sim.events.query(seq0, {"kind": "session", "change": "lock"})
     if locks:
@@ -3498,6 +3830,8 @@ def sc_blocked_site(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     titles = sim.events.query(seq0, {"kind": "title_changed", "id": res["id"]})
     run.data["titles"] = [e.get("new") for e in titles]
     _check_close_logged(sim, run, t0, key, res.get("name") or "", expect == "closed")
+    if expect == "closed" and ev:
+        _check_closed_reason(sim, run, url_host(url))
     _user_feedback(sim, run, seq0, expect == "closed", t0=t0)
     locks = sim.events.query(seq0, {"kind": "session", "change": "lock"})
     if locks:
@@ -3634,8 +3968,8 @@ def sc_tamper_agent(sim: Simulator, run: ScenarioRun, p: dict) -> None:
 def sc_security(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     """What this account could do against PC Mole (nothing is changed, handles are only opened): is it an
     administrator, risky privileges, PC Mole's data folder (config with tokens and PIN, database), the
-    service's rights and process, the program folder, the API without a token, and in workplace mode the
-    "My activity" server."""
+    service's rights and process, the program folder, the API without a token, and the page for the
+    user ("My time", in workplace mode "My activity"): loopback only, nothing without a link."""
     mode = sim.pcmole_mode()
     run.data["mode"] = mode
     info = token_info()
@@ -3709,16 +4043,20 @@ def sc_security(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     else:
         run.check("PC Mole's API", None, "does not answer on this PC")
     my = f"http://127.0.0.1:{MY_DATA_PORT}"
+    page = "My activity" if mode == "workplace" else "My time"
     status, _ = sim.pcmole.raw("GET", my + "/api/me", timeout=3)
     if status == 0:
-        run.note("no 'My activity' server on 127.0.0.1 (parental mode, or workplace.my_data off)")
+        run.note("no page for the user on 127.0.0.1:47393 (\"My time\" / \"My activity\" switched off, nobody "
+                 "limited, another port - or PC Mole before 0.8.0 in parental mode)")
     else:
-        run.check("'My activity' figures need a link", status == 401, f"HTTP {status}")
+        run.check(f"'{page}' figures need a link", status == 401, f"HTTP {status}")
         status, _ = sim.pcmole.raw("GET", my + "/api/users", timeout=3)
-        run.check("the 'My activity' server serves nothing else", status == 404, f"HTTP {status}")
+        run.check(f"the '{page}' server serves nothing else", status == 404, f"HTTP {status}")
+        status, _ = sim.pcmole.raw("POST", my + "/api/me/code", {"code": "000000"}, timeout=3)
+        run.check(f"the '{page}' server takes no code for more time without a link", status in (401, 404), f"HTTP {status}")
         for ip in local_ipv4s():
             status, _ = sim.pcmole.raw("GET", f"http://{ip}:{MY_DATA_PORT}/me", timeout=3)
-            run.check(f"'My activity' cannot be reached on {ip}", status == 0, f"HTTP {status}" if status else "refused")
+            run.check(f"'{page}' cannot be reached on {ip}", status == 0, f"HTTP {status}" if status else "refused")
 
 
 @scenario("workplace_privacy")
@@ -3776,6 +4114,1032 @@ def sc_workplace_privacy(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     status, body = sim.pcmole.request("POST", "/api/command", {"action": "screenshot", "user": key})
     refused = isinstance(body, dict) and body.get("ok") is False and "workplace" in str(body.get("error", "")).lower()
     run.check("screenshots are refused in workplace mode", refused, f"HTTP {status}: {body}")
+
+
+# -- what came with PC Mole 0.8.0 ------------------------------------------------------------------
+
+def _command(sim: Simulator, body: dict, pin: Any = None) -> tuple:
+    """Send PC Mole a command: ``(ok, text for a check, the answer)``."""
+    if pin:
+        body = dict(body, pin=pin)
+    status, answer = sim.pcmole.request("POST", "/api/command", body)
+    ok = status == 200 and isinstance(answer, dict) and bool(answer.get("ok"))
+    text = f"HTTP {status}: {str(answer)[:300]}"
+    if status in (401, 403):
+        text += " - the simulator needs a PC Mole token that may send commands (configure pcmole_token=...)"
+    return ok, text, answer if isinstance(answer, dict) else {}
+
+
+def _not_known(answer: dict) -> bool:
+    """Did PC Mole not know the command (a version before 0.8.0)?"""
+    return "unknown action" in str(answer.get("error", "")).lower()
+
+
+def _limited_me(sim: Simulator, run: ScenarioRun) -> tuple:
+    """``(key, payload)`` of this user when PC Mole limits them, else ``(None, None)`` and a failed check."""
+    key, payload, why = sim.me()
+    if not key:
+        run.check("this user's state can be read", False, why)
+        return None, None
+    if sim.pcmole_mode() == "workplace":
+        run.check("PC Mole is in parental mode", False, "workplace mode has no time limits")
+        return None, None
+    if not payload.get("managed"):
+        run.check("this user is managed (has time limits)", False, f"{key} is not managed")
+        return None, None
+    return key, payload
+
+
+def _closed_entry(payload: Any, what: str) -> Optional[dict]:
+    """The newest "why it was closed" entry for ``what`` (a program or a website) in a user's state."""
+    want = what.lower()
+    stem = want[:-4] if want.endswith(".exe") else want
+    for entry in reversed(dig(payload, "activity_details.closed", []) or []):
+        got = str((entry or {}).get("what", "")).lower()
+        if got and (got in (want, stem) or got.endswith("." + want) or want.endswith("." + got) or stem in got):
+            return entry
+    return None
+
+
+def _check_closed_reason(sim: Simulator, run: ScenarioRun, what: str) -> None:
+    """After PC Mole closed ``what``: the reason must be in the user's state (the tray and "My time" show it)."""
+    _key, payload, _why = sim.me()
+    if payload is None or "closed" not in (dig(payload, "activity_details", {}) or {}):
+        run.check("the state says why it was closed", None, "activity_details.closed is not there (PC Mole before 0.8.0, "
+                  "or workplace mode)")
+        return
+    entry = _closed_entry(payload, what)
+    run.check("the state says why it was closed (activity_details.closed)", bool(entry and entry.get("reason")),
+              f"{entry.get('at')} {entry.get('what')}: {entry.get('reason')} (rule {entry.get('rule')}, "
+              f"{'tab' if entry.get('tab') else 'program'})" if entry else
+              f"no entry for {what!r} in {dig(payload, 'activity_details.closed')}", severity="warn")
+    run.data["closed_entry"] = entry
+
+
+def _mine(payload: Any, session_id: int) -> Optional[dict]:
+    """This simulator's session in a user's state."""
+    for s in (payload or {}).get("sessions") or []:
+        if isinstance(s, dict) and s.get("id") == session_id:
+            return s
+    return None
+
+
+@scenario("multiseat")
+def sc_multiseat(sim: Simulator, run: ScenarioRun, p: dict) -> None:
+    """A seat of ASTER or Hydra Multi-Seat: what Windows says about the sessions from this seat (station,
+    state, Hydra's flag file and service) next to what PC Mole makes of them - the multiseat software it
+    found, this session as a seat in use, its agent, input and the program in front of this seat alone,
+    and every other seat. [lock=false: also ask PC Mole to lock this seat - unlocking needs a person; needs a
+    token that may send commands] [timeout=45]. Run it on every seat, the first one included."""
+    timeout = _num(p, "timeout", 45, 1, 300)
+    mine = sim.session_id
+    sessions = windows_sessions()
+    hydra = hydra_signs()
+    console = int(w.WTSGetActiveConsoleSessionId()) if IS_WIN else None
+    run.data.update({"windows_sessions": sessions, "hydra": hydra, "console_session": console, "session": mine})
+    here = next((s for s in sessions if s["id"] == mine), None)
+    run.check("Windows lists this session", here is not None,
+              f"session {mine}: station {here['station']!r}, state {here['state']!r}" if here else
+              f"session {mine} is not among {[s['id'] for s in sessions]}")
+    in_use = [s for s in sessions if s.get("user")]
+    run.note("Windows' sessions with a user: " + ("; ".join(
+        f"{s['id']} {s['user']} on {s['station'] or '(no station)'} ({s['state']})" for s in in_use) or "none it tells this account"))
+    aster = any(expected_seat(s["state"], s["station"], False) == "aster" for s in sessions)
+    software = "hydra" if hydra["on"] else "aster" if aster else None
+    run.check("multiseat software is on, as far as this seat can tell", software is not None,
+              f"Hydra: flag file {'there' if hydra['flag'] else 'not there'} ({hydra['flag_path']}), service "
+              f"{hydra['service_state'] or ('not installed' if hydra['service_installed'] is False else 'unknown')}; "
+              f"ASTER: {'a station named Multiseat' if aster else 'no station named Multiseat'}", severity="warn")
+    want = expected_seat(here["state"], here["station"], bool(hydra["on"])) if here else None
+    run.note(f"this is {'the first seat (the console session)' if mine == console else 'a further seat'}; "
+             f"PC Mole should take it for {'a ' + want + ' seat' if want else 'an ordinary session'}")
+
+    status, st = sim.pcmole.request("GET", "/api/status")
+    if not run.check("PC Mole's state of the PC can be read", status == 200 and isinstance(st, dict),
+                     f"HTTP {status}" + (" - give the simulator a PC Mole token" if status in (401, 403) else "")):
+        return
+    info = st.get("service_info") or {}
+    listed = {s.get("id"): s for s in st.get("sessions") or [] if isinstance(s, dict)}
+    run.data["pcmole"] = {"version": info.get("version"), "multiseat": info.get("multiseat"),
+                          "agents_connected": info.get("agents_connected"), "sessions": list(listed.values())}
+    found = info.get("multiseat")
+    hint = ""
+    if found != software:
+        hint = (" - multiseat.mode off, or the service does not see Hydra's flag file and service" if software and not found
+                else " - multiseat.mode names it, or its flag file / service is there for the service only")
+    run.check("PC Mole found the same multiseat software", found == software,
+              f"PC Mole says {found!r}, this seat sees {software!r}{hint}")
+    row = listed.get(mine)
+    run.check("PC Mole lists this seat's session", row is not None,
+              f"user {row.get('user')!r}, station {row.get('station')!r}" if row else
+              f"session {mine} is not among {sorted(k for k in listed if k is not None)}")
+    connected = info.get("agents_connected") or []
+    sim._check_agent()
+    if row:
+        run.check("PC Mole takes this seat for one in use", row.get("state") == "active",
+                  f"PC Mole: state {row.get('state')!r}, seat {row.get('seat')!r}; Windows: "
+                  f"{here['state'] if here else '?'!r} on station {here['station'] if here else '?'!r}"
+                  + ("" if row.get("state") == "active" else " - a seat that is not taken as active counts no time"))
+        run.check("PC Mole marks it as the seat it is", row.get("seat") == want,
+                  f"seat {row.get('seat')!r}, expected {want!r}")
+        run.check("this seat has an agent that reports", bool(row.get("agent")) and mine in connected and bool(sim.agent_pids),
+                  f"agent in PC Mole's state: {row.get('agent')}, connected sessions: {connected}, "
+                  f"{sim.agent_name} here: {sorted(sim.agent_pids) or 'not running'}")
+    for other in in_use:
+        if other["id"] == mine:
+            continue
+        theirs = listed.get(other["id"])
+        seat = expected_seat(other["state"], other["station"], bool(hydra["on"]))
+        label = f"session {other['id']} ({other['user']})"
+        if theirs is None:
+            run.check(f"{label} is known to PC Mole", False, f"Windows: {other['state']} on {other['station']!r}",
+                      severity="warn")
+            continue
+        run.check(f"{label}: PC Mole takes it for {'a ' + seat + ' seat' if seat else 'what Windows says'}",
+                  theirs.get("seat") == seat and (theirs.get("state") == "active") == (other["state"] == "active" or bool(seat)),
+                  f"PC Mole: state {theirs.get('state')!r}, seat {theirs.get('seat')!r}; Windows: {other['state']!r} "
+                  f"on {other['station']!r}", severity="warn")
+        if theirs.get("state") == "active":
+            run.check(f"{label} has an agent that reports", bool(theirs.get("agent")),
+                      f"agent {theirs.get('agent')}, presence {theirs.get('presence')!r}", severity="warn")
+
+    key, payload, why = sim.me()
+    if not key:
+        run.check("this user is in PC Mole's state", False, why)
+    else:
+        _active(run)
+        payload, took = sim.poll_me(run, lambda u: (_mine(u, mine) or {}).get("presence") == "active", timeout)
+        seat_now = _mine(payload, mine) or {}
+        run.check("input at this seat makes this seat's session active", took is not None,
+                  f"after {took} s" if took is not None else
+                  f"this session's presence is {seat_now.get('presence')!r} ({seat_now.get('presence_reason')})")
+        res = run.do("fake_app", {"name": "usersim-seat.exe", "title": f"usersim seat {mine}"})
+        if res.get("ok") and res.get("hwnd"):
+            payload, took = sim.poll_me(run, lambda u: (u.get("app") or "").lower() == "usersim-seat.exe", timeout)
+            run.check("PC Mole sees the program in front of this seat", took is not None,
+                      f"after {took} s" if took is not None else f"PC Mole shows app={dig(payload, 'app')!r} "
+                      "(the same user at two seats: the state shows one of them)", severity="warn")
+        status, st2 = sim.pcmole.request("GET", "/api/status")
+        if status == 200 and isinstance(st2, dict):
+            run.data["other_seats_meanwhile"] = [
+                {k: s.get(k) for k in ("id", "user", "state", "seat", "presence", "idle_seconds", "agent")}
+                for s in st2.get("sessions") or [] if isinstance(s, dict) and s.get("id") != mine]
+
+    if not _bool(p, "lock", False):
+        run.note("lock=true also asks PC Mole to lock this seat (a person has to unlock it afterwards)")
+        return
+    if not key:
+        return
+    seq0, t0 = sim.events.seq, time.time()
+    ok, text, _answer = _command(sim, {"action": "lock", "user": key, "session": mine})
+    if not run.check("PC Mole took the lock command", ok, text):
+        return
+    final, deadline = None, time.monotonic() + 45
+    while final is None and time.monotonic() < deadline:
+        locks = sim.events.query(seq0, {"kind": "session", "change": "lock"})
+        ending = sim.events.query(seq0, {"kind": ["session_ending", "session_end"]})
+        final = (locks or ending or [None])[0]
+        if final is None:
+            run.sleep(1)
+    _status, evs = _pcmole_events_since(sim, t0, key)
+    failed = [e for e in evs if e.get("kind") == "lock_failed"]
+    run.data["lock_events"] = [e for e in evs if e.get("kind") in ("lock_failed", "lock", "logoff")]
+    if final is not None and final["kind"] == "session":
+        run.check("the seat was locked", True, f"{final['t'] - t0:.1f} s after the command; unlocking needs a person")
+    elif final is not None:
+        run.check("the seat was locked", False, f"the session is ending instead ({final['kind']})")
+    else:
+        run.check("the seat was locked", False, "still unlocked after 45 s" + (
+            f"; PC Mole reports lock_failed: {failed[0].get('detail')}" if failed else
+            "; PC Mole reports no lock_failed either") + " - when a limit asks for the lock, multiseat.lock_fallback "
+            "decides (logoff by default): scenario time_up shows that")
+
+
+@scenario("pause")
+def sc_pause(sim: Simulator, run: ScenarioRun, p: dict) -> None:
+    """A pause that ends by itself (block with minutes): [minutes=2] [pin=]. Needs a PC Mole token that may
+    send commands. Pauses this user for `minutes`, checks that the state and the day's schedule say until when,
+    that the user is told and that the event log records who asked - then waits for the pause to end without
+    anybody ending it. PC Mole acts on a pause as on used-up time: after the minute of grace the seat is
+    locked or logged off (a log off ends the simulator: the rest is then in PC Mole's event log)."""
+    minutes = int(_num(p, "minutes", 2, 1, 30))
+    pin = p.get("pin")
+    key, payload = _limited_me(sim, run)
+    if not key:
+        return
+    if payload.get("blocked"):
+        run.check("this user is not paused already", False, f"paused until {dig(payload, 'pause_details.until') or 'somebody ends it'}")
+        return
+    t0, seq0 = time.time(), sim.events.seq
+    _active(run)
+    ok, text, answer = _command(sim, {"action": "block", "user": key, "minutes": minutes})
+    if not run.check(f"PC Mole took the pause of {minutes} min", ok, text):
+        return
+    try:
+        run.check("the answer says when it ends", bool(answer.get("until")),
+                  answer.get("until") or "no 'until' in the answer: PC Mole before 0.8.0 pauses without an end")
+        payload, took = sim.poll_me(run, lambda u: u.get("blocked") is True, 20, 1)
+        run.check("the state says paused", took is not None, f"blocked={dig(payload, 'blocked')}")
+        left = dig(payload, "pause_details.remaining_minutes")
+        run.check("the state says until when (pause_details)", bool(dig(payload, "pause_details.until"))
+                  and isinstance(left, (int, float)) and minutes - 1 <= left <= minutes,
+                  f"until {dig(payload, 'pause_details.until')}, {left} min left")
+        status, sch = sim.pcmole.request("GET", f"/api/users/{urllib.parse.quote(key)}/schedule")
+        if status == 200 and isinstance(sch, dict):
+            run.check("the day's schedule says paused, and until when", sch.get("paused") is True and bool(sch.get("paused_until")),
+                      f"paused={sch.get('paused')}, paused_until={sch.get('paused_until')}")
+        status, evs = _pcmole_events_since(sim, t0, key)
+        mine = [e for e in evs if e.get("kind") == "manual_block"]
+        if status == 200:
+            run.check("the event log records the pause, and who asked for it (origin)", bool(mine and mine[0].get("origin")),
+                      f"{mine[0].get('detail')!r} from {mine[0].get('origin')!r}" if mine else "no manual_block event")
+        _user_feedback(sim, run, seq0, True, wait=20, t0=t0)
+        if not answer.get("until"):
+            return
+        payload, took = sim.poll_me(run, lambda u: u.get("blocked") is False, minutes * 60 + 60, 3)
+        after = time.time() - t0
+        run.check("the pause ended by itself, at its time", took is not None and after >= minutes * 60 - 10,
+                  f"after {after:.0f} s (asked for {minutes * 60} s)" if took is not None else
+                  f"still paused {after:.0f} s after it began")
+        _status, evs = _pcmole_events_since(sim, t0, key)
+        over = [e for e in evs if e.get("kind") == "manual_block" and "over" in str(e.get("detail", ""))]
+        run.check("the event log says that it ended by itself", bool(over) if took is not None else None,
+                  over[0].get("detail") if over else "no such manual_block event")
+        acted = sim.events.query(seq0, {"kind": ["session", "session_ending", "session_end"]})
+        run.data["seat_meanwhile"] = [{"at": e["at"], "kind": e["kind"], "change": e.get("change")} for e in acted]
+        locks = [e for e in acted if e.get("change") == "lock"]
+        run.note(f"the seat was locked {locks[0]['t'] - t0:.0f} s into the pause; unlocking needs a person" if locks else
+                 "the seat was not locked during the pause (it ended within the grace time, or the action is another)")
+    finally:
+        _key, payload, _why = sim.me()
+        if payload is not None and payload.get("blocked"):
+            ok, text, _a = _command(sim, {"action": "unblock", "user": key}, pin)
+            run.check("the pause was ended (it had not ended by itself)", ok, text + ("" if ok else
+                      " - end it in Home Assistant (the parent PIN may be needed: pin=)"))
+
+
+def _page_get(sim: Simulator, base: str, path: str, link: Optional[str] = None) -> tuple:
+    return sim.pcmole.raw("GET", base + path, token=link, timeout=5)
+
+
+@scenario("my_time")
+def sc_my_time(sim: Simulator, run: ScenarioRun, p: dict) -> None:
+    """The "My time" page of a limited user (parental mode): the server on 127.0.0.1 only, nothing without
+    a link, the figures of the link's owner next to PC Mole's state, the reasons of what was closed, the
+    download - and with secret=<the base32 secret of one amount of time_limits.offline_codes> a code for
+    more time: typed in, granted once, refused the second time. [request=false: also ask for more time and
+    withdraw nothing - a parent sees the request] [restore=true: take the code's bonus back] [port=47393]
+    [pin=]. Needs a PC Mole token that may send commands (the link comes from the my_page_link command)."""
+    key, payload = _limited_me(sim, run)
+    if not key:
+        return
+    pin = p.get("pin")
+    base = f"http://127.0.0.1:{int(_num(p, 'port', MY_DATA_PORT, 1, 65535))}"
+    status, page = _page_get(sim, base, "/me")
+    if not run.check('the "My time" server answers on this PC', status == 200 and "<title" in str(page).lower(),
+                     f"HTTP {status}" if status else "nothing answers (time_limits.my_time off, another my_time_port, "
+                     "or PC Mole before 0.8.0)"):
+        return
+    status, _ = _page_get(sim, base, "/api/me")
+    run.check("no figures without a link", status == 401, f"HTTP {status}")
+    status, _ = _page_get(sim, base, "/api/me", "usersim-not-a-link")
+    run.check("no figures with something that is no link", status == 401, f"HTTP {status}")
+    status, _ = sim.pcmole.raw("POST", base + "/api/me/code", {"code": "000000"}, timeout=5)
+    run.check("no code is taken without a link", status == 401, f"HTTP {status}")
+    status, _ = _page_get(sim, base, "/api/users")
+    run.check("the server serves nothing else", status == 404, f"HTTP {status}")
+    for ip in local_ipv4s():
+        status, _ = sim.pcmole.raw("GET", f"http://{ip}:{base.rsplit(':', 1)[1]}/me", timeout=3)
+        run.check(f"the page cannot be reached on {ip}", status == 0, f"HTTP {status}" if status else "refused")
+
+    ok, text, answer = _command(sim, {"action": "my_page_link", "user": key})
+    if not ok:
+        if _not_known(answer):
+            run.check("a link to the page", None, "PC Mole does not know my_page_link (before 0.8.0): the page is "
+                      "opened from the tray only")
+        else:
+            run.check("PC Mole made a link to the page", False, text)
+        return
+    link = urllib.parse.parse_qs(urllib.parse.urlsplit(str(answer.get("url"))).query).get("t", [""])[0]
+    run.check("PC Mole made a link to the page", bool(link) and str(answer.get("url")).startswith(base + "/me?"),
+              f"{str(answer.get('url')).split('?')[0]}?t=... (works for {answer.get('hours')} h)")
+    status, mine = _page_get(sim, base, "/api/me", link)
+    if not run.check("the link shows this user's figures", status == 200 and isinstance(mine, dict)
+                     and mine.get("user") == key and mine.get("kind") == "time",
+                     f"HTTP {status}: user {dig(mine, 'user')!r}, kind {dig(mine, 'kind')!r}"):
+        return
+    _key, payload, _why = sim.me()
+    payload = payload or {}
+    run.data["page"] = {k: mine.get(k) for k in ("status", "state", "limit_minutes", "used_minutes", "remaining_minutes",
+                                                 "bonus_minutes", "weekly_remaining_minutes", "out_of_time",
+                                                 "limiting_factor", "offline_codes", "request_options", "profile")}
+    run.note(f"the page says: {mine.get('status')!r}")
+
+    def close(a: Any, b: Any, tolerance: float = 1.5) -> bool:
+        if a is None or b is None:
+            return a is None and b is None
+        return abs(float(a) - float(b)) <= tolerance
+
+    run.check("the page's figures are those of PC Mole's state",
+              close(mine.get("remaining_minutes"), payload.get("remaining_minutes"))
+              and close(mine.get("used_minutes"), dig(payload, "limit_details.used_minutes"))
+              and mine.get("limit_minutes") == payload.get("limit_minutes"),
+              f"page: limit {mine.get('limit_minutes')}, used {mine.get('used_minutes')}, left {mine.get('remaining_minutes')}; "
+              f"state: limit {payload.get('limit_minutes')}, used {dig(payload, 'limit_details.used_minutes')}, "
+              f"left {payload.get('remaining_minutes')}")
+    problem = spans_problem(dig(mine, "schedule.spans"))
+    run.check("the page has the day's schedule", problem is None, problem or
+              ", ".join(f"{s['from']}-{s['to']} {s['kind']}" for s in dig(mine, "schedule.spans", [])))
+    closed_state = dig(payload, "activity_details.closed", []) or []
+    closed_page = mine.get("closed") or []
+    run.check("what was closed, and why, is on the page (newest first)",
+              len(closed_page) == len(closed_state) and (not closed_page or closed_page[0] == closed_state[-1]),
+              f"{len(closed_page)} on the page, {len(closed_state)} in the state"
+              + (f"; newest: {closed_page[0].get('what')}: {closed_page[0].get('reason')}" if closed_page else
+                 " (nothing was closed lately: scenario blocked_app or blocked_site first shows one)"))
+    labels = mine.get("labels") or {}
+    run.check("the page gets its texts in the language in force", isinstance(labels, dict) and len(labels) >= 10,
+              f"{len(labels)} texts, e.g. " + ", ".join(repr(v) for v in list(labels.values())[:3]), severity="warn")
+    status, export = _page_get(sim, base, "/api/me/export?days=7", link)
+    run.check("the download holds this user's days", status == 200 and dig(export, "user") == key
+              and dig(export, "to") == payload.get("date"),
+              f"HTTP {status}: {len(dig(export, 'days', []) or [])} day(s) with something recorded, from "
+              f"{dig(export, 'from')} to {dig(export, 'to')}")
+    status, text = sim.pcmole.raw("GET", base + "/api/me/export?days=7&format=csv", token=link, timeout=5, text_limit=MAX_BODY)
+    rows = csv_rows(text) if status == 200 else []
+    run.check("the download as CSV", bool(rows) and rows[0] == ["date", "kind", "name", "minutes"]
+              and all(len(r) == 4 for r in rows), f"HTTP {status}: {len(rows)} rows")
+    status, _ = sim.pcmole.raw("POST", f"{base}/api/me/code?token={link}", {"code": "12345"}, timeout=5)
+    run.check("a request that changes something takes the link in its header only", status == 401, f"HTTP {status}")
+
+    if _bool(p, "request", False):
+        options = mine.get("request_options") or []
+        if not options:
+            run.check("asking for more time", None, "no amounts on offer (time_limits.time_requests)")
+        else:
+            status, result = sim.pcmole.raw("POST", base + "/api/me/request", {"minutes": options[0]}, link, timeout=5)
+            run.check(f"asking for {options[0]} more minutes from the page", status == 200 and bool(dig(result, "ok")),
+                      f"HTTP {status}: {dig(result, 'message')}")
+            if dig(result, "ok"):
+                payload, took = sim.poll_me(run, lambda u: (u.get("time_request_minutes") or 0) > 0, 15, 1)
+                run.check("the request is in PC Mole's state (Home Assistant asks the parent)", took is not None,
+                          f"time_request_minutes={dig(payload, 'time_request_minutes')}")
+                run.note("the request waits for a parent's answer; it expires by itself")
+
+    secret = _str(p, "secret", None)
+    if not mine.get("offline_codes"):
+        run.check("codes for more time", None, "not set up on this PC (time_limits.offline_codes)")
+        return
+    status, result = sim.pcmole.raw("POST", base + "/api/me/code", {"code": "12345"}, link, timeout=5)
+    run.check("what is no six-digit code is refused (and does not count as a wrong one)",
+              status == 200 and dig(result, "ok") is False, f"HTTP {status}: {dig(result, 'message')}")
+    if not secret:
+        run.note("secret=<base32 secret of one amount> also redeems a code, as from a parent's authenticator app")
+        return
+    try:
+        code = totp_code(secret, time.time())
+    except (ValueError, TypeError) as exc:
+        raise UsageError(f"secret is not base32: {exc}")
+    before = float(payload.get("bonus_local_minutes") or 0)
+    t0 = time.time()
+    status, result = sim.pcmole.raw("POST", base + "/api/me/code", {"code": code}, link, timeout=5)
+    granted = status == 200 and bool(dig(result, "ok"))
+    run.check("a code from the secret is taken", granted, f"HTTP {status}: {dig(result, 'message')}"
+              + ("" if granted else " - the secret of this PC? the clocks of the PC and of the phone within two minutes? "
+                 "A code grants nothing while bedtime, the hours or a pause keep the user off"))
+    if not granted:
+        return
+    try:
+        payload, took = sim.poll_me(run, lambda u: float(u.get("bonus_local_minutes") or 0) > before, 15, 1)
+        got = float(dig(payload, "bonus_local_minutes") or 0) - before
+        run.check("the minutes of the code were added to today", took is not None,
+                  f"+{got:g} min (bonus {before:g} -> {dig(payload, 'bonus_local_minutes')})")
+        run.data["code_minutes"] = got
+        status, result = sim.pcmole.raw("POST", base + "/api/me/code", {"code": code}, link, timeout=5)
+        run.check("the same code does not work a second time", status == 200 and dig(result, "ok") is False,
+                  f"HTTP {status}: {dig(result, 'message')}")
+        status, evs = _pcmole_events_since(sim, t0, key)
+        hit = [e for e in evs if e.get("kind") == "offline_code"]
+        if status == 200:
+            run.check("the event log records the code, and that it came from the page", bool(hit and hit[0].get("origin")),
+                      f"{hit[0].get('detail')!r} from {hit[0].get('origin')!r}" if hit else "no offline_code event")
+    finally:
+        if _bool(p, "restore", True):
+            ok, text, _a = _command(sim, {"action": "set_bonus", "user": key, "minutes": before}, pin)
+            run.check("the bonus of the code was taken back", ok, text)
+
+
+@scenario("reports")
+def sc_reports(sim: Simulator, run: ScenarioRun, p: dict) -> None:
+    """The day as a schedule and the export, next to PC Mole's state: GET /api/users/<user>/schedule (spans
+    that cover the day, the one of this minute agreeing with whether the PC is open to the user, the same
+    figures as the state) and GET /api/users/<user>/export as JSON and as CSV (today's row, the same total).
+    [days=7]. In workplace mode: the export only (every read needs a token there)."""
+    days = int(_num(p, "days", 7, 1, 366))
+    key, payload, why = sim.me()
+    if not key:
+        run.check("this user's state can be read", False, why)
+        return
+    mode = sim.pcmole_mode()
+    q = urllib.parse.quote(key)
+    status, sch = sim.pcmole.request("GET", f"/api/users/{q}/schedule")
+    if status == 404:
+        run.check("the day's schedule", None, "PC Mole does not serve it (before 0.8.0)")
+    elif run.check("the day's schedule can be read", status == 200 and isinstance(sch, dict), f"HTTP {status}"):
+        run.data["schedule"] = sch
+        if not payload.get("managed") or mode == "workplace":
+            run.check("nothing closes the day of somebody without limits", sch.get("managed") is False and not sch.get("spans"),
+                      f"managed={sch.get('managed')}, {len(sch.get('spans') or [])} spans")
+        else:
+            problem = spans_problem(sch.get("spans"))
+            run.check("the spans cover the day, each open or closed for a reason", problem is None, problem or
+                      ", ".join(f"{s['from']}-{s['to']} {s['kind']}" for s in sch["spans"]))
+            _key, payload, _why = sim.me()
+            payload = payload or {}
+            out = bool(payload.get("out_of_time"))
+            run.check("'allowed now' is what the state says", sch.get("allowed_now") == (not out),
+                      f"schedule allowed_now={sch.get('allowed_now')} ({sch.get('limiting_factor')}), state "
+                      f"out_of_time={out} ({payload.get('limiting_factor')})")
+            try:
+                now = datetime.fromisoformat(str(sch.get("now")))
+                span = span_at(sch.get("spans"), now.hour * 60 + now.minute) if problem is None else None
+            except ValueError:
+                span = None
+            if span is not None:
+                factor = sch.get("limiting_factor")
+                agrees = factor not in ("bedtime", "hours") if span["allowed"] else (factor == span["kind"] or not sch.get("enforcing"))
+                run.check("the span of this minute agrees with why the PC is open or closed", agrees,
+                          f"{span['from']}-{span['to']} is {span['kind']}; limiting factor {factor!r}, "
+                          f"enforcing {sch.get('enforcing')}", severity="warn")
+            same = (abs(float(sch.get("used_minutes") or 0) - float(dig(payload, "limit_details.used_minutes") or 0)) <= 1.5
+                    and sch.get("limit_minutes") == payload.get("limit_minutes")
+                    and sch.get("profile") == payload.get("profile") and bool(sch.get("paused")) == bool(payload.get("blocked")))
+            run.check("the schedule's figures are those of the state (limit, used, profile, paused)", same,
+                      f"schedule: limit {sch.get('limit_minutes')}, used {sch.get('used_minutes')}, profile "
+                      f"{sch.get('profile')!r}, paused {sch.get('paused')}; state: limit {payload.get('limit_minutes')}, used "
+                      f"{dig(payload, 'limit_details.used_minutes')}, profile {payload.get('profile')!r}, "
+                      f"paused {payload.get('blocked')}")
+            ends, left = sch.get("time_ends_at"), payload.get("remaining_minutes")
+            if ends and isinstance(left, (int, float)) and not out:
+                try:
+                    ahead = (datetime.fromisoformat(ends) - datetime.fromisoformat(str(sch.get("now")))).total_seconds() / 60
+                    run.check("'the time ends at' is ahead, and no later than what is left of today allows",
+                              0 <= ahead <= float(left) + 3,
+                              f"ends at {ends}: {ahead:.0f} min ahead; {left} min left of today (the week's time, "
+                              "bedtime and the allowed hours can end it sooner)", severity="warn")
+                except ValueError:
+                    pass
+            run.note(f"profile {sch.get('profile')!r}; bedtime {sch.get('bedtime')}, wake {sch.get('wake')}; time ends at "
+                     f"{sch.get('time_ends_at')}; opens again at {sch.get('next_open_at')}")
+    status, export = sim.pcmole.request("GET", f"/api/users/{q}/export?days={days}")
+    if status == 404:
+        run.check("the export", None, "PC Mole does not serve it (before 0.8.0)")
+        return
+    if not run.check("the export can be read", status == 200 and isinstance(export, dict), f"HTTP {status}"):
+        return
+    _key, payload, _why = sim.me()
+    payload = payload or {}
+    rows = export.get("days") or []
+    today = export_day(export, str(payload.get("date")))
+    run.data["export"] = {"from": export.get("from"), "to": export.get("to"), "days": len(rows), "today": today}
+    run.check("the export is this user's, up to today", export.get("user") == key and export.get("to") == payload.get("date")
+              and len(rows) <= days, f"user {export.get('user')!r}, {export.get('from')} to {export.get('to')}, "
+              f"{len(rows)} day(s) with something recorded")
+    if today is None:
+        run.check("today is in the export", None, "nothing recorded today yet (run scenario measure first)")
+    elif mode != "workplace":
+        run.check("today's total is the state's used time", abs(float(today.get("total_minutes") or 0)
+                                                               - float(payload.get("used_minutes") or 0)) <= 1.5,
+                  f"export {today.get('total_minutes')} min, state {payload.get('used_minutes')} min")
+    else:
+        work = today.get("work") or {}
+        run.check("today's work and other time are the state's",
+                  abs(float(work.get("work") or 0) - float(payload.get("work_minutes") or 0)) <= 1.5
+                  and abs(float(work.get("other") or 0) - float(payload.get("other_minutes") or 0)) <= 1.5,
+                  f"export {work}, state work {payload.get('work_minutes')}, other {payload.get('other_minutes')}")
+    status, text = sim.pcmole.request("GET", f"/api/users/{q}/export?days={days}&format=csv", text_limit=MAX_BODY)
+    table = csv_rows(text) if status == 200 and isinstance(text, str) else []
+    ok = bool(table) and table[0] == ["date", "kind", "name", "minutes"] and all(len(r) == 4 for r in table)
+    run.check("the export as CSV: date, kind, name, minutes", ok, f"HTTP {status}: {len(table)} rows")
+    if ok and today is not None:
+        total = [r for r in table if r[0] == today["date"] and r[1] == "total"]
+        run.check("the CSV has the same total for today", bool(total) and abs(float(total[0][3]) - float(today.get("total_minutes") or 0)) < 0.05,
+                  f"CSV {total[0][3] if total else 'no total row'}, JSON {today.get('total_minutes')}")
+    status, _ = sim.pcmole.request("GET", f"/api/users/{q}/export?days=1", auth=False)
+    if mode == "workplace":
+        run.check("the export needs a token (workplace)", status in (401, 403), f"HTTP {status}")
+
+
+def _plain_site(entries: Any) -> Optional[str]:
+    for entry in entries or []:
+        text = str(entry).strip().lower()
+        if text and "*" not in text and "/" not in text and "." in text and " " not in text:
+            return text
+    return None
+
+
+@scenario("focus")
+def sc_focus(sim: Simulator, run: ScenarioRun, p: dict) -> None:
+    """Focus mode from the seat: [minutes=10] [app=usersim-game.exe: a program that is not allowed]
+    [allowed=: a program that is, default the first of focus.allow_apps] [allow_site=: an allowed website,
+    default the first of focus.allow_sites] [url=: a website that is not allowed] [browser=edge] [timeout=90]
+    [stay=25: seconds an allowed program is watched] [pin=]. Starts focus mode (or uses the one that is on), then: the program that is not allowed is closed
+    and the state says why; the allowed one stays; a new tab opened next to an allowed page costs the tab and
+    not the browser; the website that is not allowed is closed. Ends focus mode again. Needs a PC Mole token
+    that may send commands; with a focus mode that pauses the time limit, starting it needs the parent PIN."""
+    key, payload = _limited_me(sim, run)
+    if not key:
+        return
+    pin = p.get("pin")
+    timeout = _num(p, "timeout", 90, 10, MAX_WAIT)
+    minutes = int(_num(p, "minutes", 10, 2, 240))
+    browser = _str(p, "browser", "edge")
+    started = False
+    t0, seq0 = time.time(), sim.events.seq
+    if payload.get("focus_active"):
+        run.note(f"focus mode is on already ({dig(payload, 'focus_details.source')}): used as it is, and left on")
+    else:
+        ok, text, _a = _command(sim, {"action": "focus", "user": key, "minutes": minutes}, pin)
+        if not run.check(f"focus mode started for {minutes} min", ok, text):
+            return
+        started = True
+    try:
+        payload, took = sim.poll_me(run, lambda u: u.get("focus_active") is True, 20, 1)
+        if not run.check("the state says focus mode is on", took is not None,
+                         f"until {dig(payload, 'focus_details.until')}, {dig(payload, 'focus_remaining_minutes')} min left"):
+            return
+        details = dig(payload, "focus_details", {}) or {}
+        run.data["focus"] = details
+        if started:
+            _user_feedback(sim, run, seq0, True, wait=15, t0=t0)
+            status, sch = sim.pcmole.request("GET", f"/api/users/{urllib.parse.quote(key)}/schedule")
+            if status == 200 and isinstance(sch, dict):
+                manual = [f for f in sch.get("focus") or [] if f.get("source") == "manual"]
+                run.check("the day's schedule shows the focus period", bool(manual),
+                          f"{manual[0].get('from')}-{manual[0].get('to')}" if manual else f"focus: {sch.get('focus')}")
+        _active(run)
+        # a program that is not allowed
+        name = valid_exe_name(_str(p, "app", "usersim-game.exe"))
+        seq1, t1 = sim.events.seq, time.time()
+        res = run.do("fake_app", {"name": name, "title": "usersim focus test"})
+        if res.get("id"):
+            hits = sim.events.wait(seq1, {"kind": "process_exit", "id": res["id"]}, timeout)
+            run.check(f"{name} (not allowed) is closed", bool(hits),
+                      f"after {hits[0]['after_s']} s: {hits[0]['meaning']}" if hits else f"still running after {timeout:g} s")
+            if hits:
+                _check_closed_reason(sim, run, name)
+                _check_close_logged(sim, run, t1, key, name, True)
+        # a program that is allowed
+        allowed = _str(p, "allowed", None) or next((str(a) for a in details.get("allow_apps") or []
+                                                    if "*" not in str(a) and "?" not in str(a)), None)
+        if not allowed:
+            run.check("an allowed program stays open", None, "no program is allowed by name (focus.allow_apps); allowed=name.exe")
+        else:
+            allowed = valid_exe_name(allowed if allowed.lower().endswith(".exe") else allowed + ".exe")
+            seq1 = sim.events.seq
+            res = run.do("fake_app", {"name": allowed, "title": "usersim allowed in focus mode"})
+            if res.get("id"):
+                stay = _num(p, "stay", 25, 3, 600)
+                hits = sim.events.wait(seq1, {"kind": "process_exit", "id": res["id"]}, stay)
+                run.check(f"{allowed} (allowed) stays open", not hits, f"closed after {hits[0]['after_s']} s: "
+                          f"{hits[0]['meaning']}" if hits else f"still running after {stay:g} s")
+                run.do("close", {"id": res["id"]})
+        # a new tab next to an allowed page: the tab goes, the browser stays (0.8.0)
+        site = _str(p, "allow_site", None) or _plain_site(details.get("allow_sites"))
+        if not site:
+            run.check("a new tab costs the tab, not the browser", None, "no website is allowed by name "
+                      "(focus.allow_sites); allow_site=example.org")
+        else:
+            seq1 = sim.events.seq
+            res = run.do("open_url", {"url": check_url(site), "browser": browser})
+            if not res.get("ok") or not res.get("id"):
+                run.check("the allowed page opened", False, brief(res))
+            else:
+                end = time.monotonic() + 20
+                page = page_core(window_title(res["hwnd"]))
+                while not page and time.monotonic() < end and w.IsWindow(res["hwnd"]):
+                    run.sleep(0.5)
+                    page = page_core(window_title(res["hwnd"]))
+                run.sleep(8)   # long enough for PC Mole to have looked at the page
+                if not w.IsWindow(res["hwnd"]) or not page:
+                    run.check(f"the allowed page ({site}) stays open", False, "the window closed" if not w.IsWindow(res["hwnd"])
+                              else "the page has no title (did it load?)")
+                else:
+                    run.check(f"the allowed page ({site}) stays open", True, repr(page))
+                    seq2 = sim.events.seq
+                    run.do("focus", {"id": res["id"]})
+                    run.do("keys", {"keys": "ctrl+t"})
+                    verdict, how, end = None, "", time.monotonic() + timeout
+                    left = False
+                    while verdict is None and time.monotonic() < end:
+                        run.sleep(0.5)
+                        if sim.events.query(seq2, {"kind": "window_closed", "id": res["id"]}) or not w.IsWindow(res["hwnd"]):
+                            verdict, how = False, "the whole browser window was closed"
+                            break
+                        now_page = page_core(window_title(res["hwnd"]))
+                        if now_page != page:
+                            left = True
+                        elif left:
+                            verdict, how = True, f"the new tab was closed; {page!r} is back in front"
+                    if verdict is None and not left:
+                        run.check("a new tab costs the tab, not the browser", None, "Ctrl+T opened no new tab in that window")
+                    else:
+                        run.check("a new tab costs the tab, not the browser", bool(verdict), how or
+                                  f"the new tab is still open after {timeout:g} s ({window_title(res['hwnd'])!r})")
+                    run.data["new_tab_titles"] = [e.get("new") for e in sim.events.query(seq2, {"kind": "title_changed", "id": res["id"]})]
+                run.do("close", {"id": res["id"]})
+        # a website that is not allowed
+        if p.get("url"):
+            url = check_url(p.get("url"))
+            seq1, t1 = sim.events.seq, time.time()
+            res = run.do("open_url", {"url": url, "browser": browser})
+            if not res.get("ok") or not res.get("id"):
+                run.check("the page that is not allowed opened", False, brief(res))
+            else:
+                end = time.monotonic() + 15
+                page = page_core(window_title(res["hwnd"]))
+                while not page and time.monotonic() < end and w.IsWindow(res["hwnd"]):
+                    run.sleep(0.5)
+                    page = page_core(window_title(res["hwnd"]))
+                seq2, gone, end = sim.events.seq, None, time.monotonic() + timeout
+                while gone is None and time.monotonic() < end:
+                    if sim.events.query(seq1, {"kind": "window_closed", "id": res["id"]}):
+                        gone = "the window closed"
+                    elif page and any(page_core(e.get("new", "")) != page
+                                      for e in sim.events.query(seq2, {"kind": "title_changed", "id": res["id"]})):
+                        gone = "the tab closed"
+                    else:
+                        run.sleep(0.5)
+                run.check(f"{url_host(url)} (not allowed) is closed", gone is not None,
+                          f"{gone} {time.time() - t1:.0f} s after it opened" if gone else f"still open after {timeout:g} s")
+                if gone:
+                    _check_closed_reason(sim, run, url_host(url))
+    finally:
+        if started:
+            ok, text, _a = _command(sim, {"action": "focus_off", "user": key}, pin)
+            run.check("focus mode ended again", ok, text + ("" if ok else " - it ends by itself at its time"))
+
+
+@scenario("agent_required")
+def sc_agent_required(sim: Simulator, run: ScenarioRun, p: dict) -> None:
+    """agent.required: a limited user who keeps PC Mole's agent from running must not keep a usable seat.
+    Ends every agent that starts in this session, for up to [timeout=300] seconds, and waits for the seat to
+    be locked (or logged off - that ends the simulator; PC Mole's event log has the rest). Checks the
+    agent_required event and what the user was told. Leaves a tamper flag (agent_killed) and a locked seat.
+    [force=false: run although agent.required is off or the user has no rules]."""
+    timeout = _num(p, "timeout", 300, 60, MAX_WAIT)
+    force = _bool(p, "force", False)
+    status, st = sim.pcmole.request("GET", "/api/status")
+    required = dig(st, "service_info.agent_required") if status == 200 else None
+    if required is None:
+        run.check("agent.required can be read", None, f"HTTP {status}: PC Mole before 0.8.0, or the state needs a token")
+    elif required == "off":
+        run.check("agent.required is on", False, "agent.required: off - a seat without an agent is left as it is "
+                  "(the time goes on counting; rules have nothing to act on)", severity="warn")
+        if not force:
+            return
+    key, payload = _limited_me(sim, run)
+    if not key:
+        return
+    needs = bool(payload.get("rules")) or bool(payload.get("blocked_count")) or bool(payload.get("focus_active"))
+    run.check("this user has rules, blocked items or focus mode (what the agent enforces)", needs,
+              f"{len(payload.get('rules') or {})} rule(s), {payload.get('blocked_count')} blocked item(s), "
+              f"focus {payload.get('focus_active')}" + ("" if needs else ": such a seat is left alone"), severity="warn")
+    if not needs and not force:
+        return
+    sim._check_agent()
+    if not sim.agent_pids:
+        run.note("no agent runs here already")
+    t0, seq0, kills = time.time(), sim.events.seq, 0
+    _active(run)
+    final, deadline = None, time.monotonic() + timeout
+    while final is None and time.monotonic() < deadline:
+        sim._check_agent()
+        if sim.agent_pids:
+            res = run.do("kill_agent")
+            kills += 1
+            if not res.get("ok") and kills == 1:
+                run.check("Windows let this user end the agent", False, brief(res, ("results", "error")))
+                return
+        locks = sim.events.query(seq0, {"kind": "session", "change": "lock"})
+        ending = sim.events.query(seq0, {"kind": ["session_ending", "session_end"]})
+        final = (locks or ending or [None])[0]
+        if final is None:
+            run.sleep(2)
+    what = "logged off" if required == "logoff" else "locked"
+    run.check(f"the seat without an agent was {what}", final is not None,
+              f"{final['kind']} {final.get('change') or ''} {final['t'] - t0:.0f} s after the first agent was ended "
+              f"({kills} ended in all)" if final else f"still usable after {timeout:g} s ({kills} agent(s) ended)")
+    run.data["agents_ended"] = kills
+    status, evs = _pcmole_events_since(sim, t0, key)
+    hit = [e for e in evs if e.get("kind") == "agent_required"]
+    if status == 200:
+        run.check("PC Mole's event log says why (agent_required)", bool(hit) if final is not None else None,
+                  hit[0].get("detail") if hit else "no agent_required event")
+    _user_feedback(sim, run, seq0, final is not None, wait=10, t0=t0)
+    run.note("the agent was ended more than twice: PC Mole flags tampering (agent_killed) until a parent clears it; "
+             "unlocking the seat needs a person")
+
+
+@scenario("bounds")
+def sc_bounds(sim: Simulator, run: ScenarioRun, p: dict) -> None:
+    """Minutes that come through the API are bounded where they are stored, and the event log records who
+    asked: sets today's bonus to a thousand million minutes and to minus as many (a day either way is
+    kept), sends what is no number, asks for a pause of a thousand million minutes and for as long a focus
+    period (refused) - and puts the bonus back. [pin=]. Needs a PC Mole token that may send commands."""
+    key, payload = _limited_me(sim, run)
+    if not key:
+        return
+    pin = p.get("pin")
+    before = float(payload.get("bonus_local_minutes") or 0)
+    was_blocked, was_focus = bool(payload.get("blocked")), bool(payload.get("focus_active"))
+    huge = 10 ** 9
+    t0 = time.time()
+    ok, text, _a = _command(sim, {"action": "set_bonus", "user": key, "minutes": huge}, pin)
+    if not run.check("PC Mole took a bonus of a thousand million minutes", ok, text + ("" if ok else
+                     " (granting needs the parent PIN: pin=)")):
+        return
+    try:
+        payload, took = sim.poll_me(run, lambda u: float(u.get("bonus_local_minutes") or 0) != before, 15, 1)
+        got = float(dig(payload, "bonus_local_minutes") or 0)
+        run.check("... and kept a day of it at most", took is not None and 0 < got <= 1440, f"bonus today: {got:g} min")
+        ok, text, _a = _command(sim, {"action": "set_bonus", "user": key, "minutes": -huge}, pin)
+        payload, took = sim.poll_me(run, lambda u: float(u.get("bonus_local_minutes") or 0) < 0, 15, 1)
+        got = float(dig(payload, "bonus_local_minutes") or 0)
+        run.check("a bonus of minus a thousand million minutes takes a day at most", ok and took is not None and -1440 <= got < 0,
+                  f"{text}; bonus today: {got:g} min")
+        ok, text, _a = _command(sim, {"action": "set_bonus", "user": key, "minutes": "nan"}, pin)
+        _key, payload, _why = sim.me()
+        still = float(dig(payload, "bonus_local_minutes") or 0)
+        run.check("what is no number is refused, and changes nothing", not ok and still == got, f"{text}; bonus today: {still:g} min")
+        status, evs = _pcmole_events_since(sim, t0, key)
+        mine = [e for e in evs if e.get("kind") == "bonus_set"]
+        if status == 200:
+            run.check("the event log records who asked (origin)", bool(mine) and all(e.get("origin") for e in mine),
+                      "; ".join(f"{e.get('detail')} from {e.get('origin')!r}" for e in mine[:3]) or "no bonus_set event")
+        if not was_blocked:
+            ok, text, _a = _command(sim, {"action": "block", "user": key, "minutes": huge})
+            run.check("a pause of a thousand million minutes is refused", not ok, text)
+        if not was_focus:
+            ok, text, _a = _command(sim, {"action": "focus", "user": key, "minutes": huge}, pin)
+            run.check("a focus period of a thousand million minutes is refused", not ok, text)
+    finally:
+        ok, text, _a = _command(sim, {"action": "set_bonus", "user": key, "minutes": before}, pin)
+        run.check(f"today's bonus put back ({before:g} min)", ok, text)
+        _key, payload, _why = sim.me()
+        if payload is not None and payload.get("blocked") and not was_blocked:
+            ok, text, _a = _command(sim, {"action": "unblock", "user": key}, pin)
+            run.check("the pause that was not refused was ended", ok, text)
+        if payload is not None and payload.get("focus_active") and not was_focus:
+            ok, text, _a = _command(sim, {"action": "focus_off", "user": key}, pin)
+            run.check("the focus period that was not refused was ended", ok, text)
+
+
+@scenario("delta_push")
+def sc_delta_push(sim: Simulator, run: ScenarioRun, p: dict) -> None:
+    """Pushes with changes only (/api/ws?delta=1, what Home Assistant asks for since 0.8.0): listens for
+    [seconds=70] while a program comes to the front and goes again. The first state must be whole, the next
+    ones partial; a partial one must arrive also when nothing changed (the sign of life), the user's part
+    must arrive when the program in front changes, a whole state must come about once a minute - and the
+    state put together from the parts must be the one the API serves. In workplace mode with a token."""
+    seconds = _num(p, "seconds", 70, 10, 600)
+    key, _payload, why = sim.me()
+    if not key:
+        run.check("this user's state can be read", False, why)
+        return
+    base = sim.pcmole.base()
+    if not base:
+        run.check("PC Mole's API answers on this PC", False, "nothing on 127.0.0.1:47392")
+        return
+    try:
+        ws = StateSocket(base, sim.pcmole.token, delta=True)
+    except (OSError, ValueError) as exc:
+        run.check("the WebSocket opens", False, f"{type(exc).__name__}: {exc}")
+        return
+    known: dict = {}
+    seen: list = []
+    hello: Any = None
+    app_seen, res = None, {}
+    try:
+        try:
+            hello = ws.read(10)
+        except ConnectionError as exc:
+            hello = str(exc)
+        run.check("the WebSocket opens", isinstance(hello, dict) and hello.get("type") == "hello",
+                  f"hello: writable={dig(hello, 'writable')}, version {dig(hello, 'status.version')}")
+        _active(run)
+        t0 = time.monotonic()
+        app_at = None
+        while time.monotonic() - t0 < seconds:
+            if app_at is None and time.monotonic() - t0 >= min(20.0, seconds / 3):
+                res = run.do("fake_app", {"name": "usersim-delta.exe", "title": "usersim delta"})
+                app_at = time.monotonic()
+            try:
+                message = ws.read(2)
+            except ConnectionError as exc:
+                run.check("the connection stays open", False, str(exc))
+                break
+            if not isinstance(message, dict) or message.get("type") != "state":
+                continue
+            known = merge_state(known, message)
+            at = time.monotonic() - t0
+            seen.append({"t": round(at, 1), "partial": message.get("partial") is True, "pc": "pc" in message,
+                         "users": sorted(message.get("users") or {}), "bytes": len(json.dumps(message))})
+            if app_at is not None and app_seen is None and key in (message.get("users") or {}) \
+                    and (dig(message, ["users", key, "app"]) or "").lower() == "usersim-delta.exe":
+                app_seen = time.monotonic() - app_at
+    finally:
+        ws.close()
+    run.data["pushes"] = seen[:200]
+    if not seen:
+        run.check("state pushes arrive", False, f"none in {seconds:g} s")
+        return
+    partial = [s for s in seen if s["partial"]]
+    whole = [s for s in seen if not s["partial"]]
+    run.check("the first state is whole", not seen[0]["partial"], f"{seen[0]}")
+    if not partial:
+        run.check("later states are partial", False if version_at_least(dig(hello, "status.version"), 0, 8) else None,
+                  f"{len(whole)} whole states, no partial one (PC Mole before 0.8.0 sends every state whole)")
+        return
+    run.check("later states are partial", len(partial) >= len(seen) - 1 - int(seconds // 50) - 1,
+              f"{len(partial)} partial and {len(whole)} whole in {seconds:g} s")
+    gaps = [b["t"] - a["t"] for a, b in zip(seen, seen[1:])]
+    run.check("a state arrives regularly, also when nothing changed", max(gaps, default=0) <= 20,
+              f"{len(seen)} states, the longest wait {max(gaps, default=0):.1f} s (api.push_interval_seconds, 5 by default)")
+    empty = [s for s in partial if not s["users"] and not s["pc"]]
+    run.note(f"{len(empty)} of {len(partial)} partial states carried nothing but the sign of life; a partial state is "
+             f"{sum(s['bytes'] for s in partial) // len(partial)} bytes on average, a whole one "
+             f"{sum(s['bytes'] for s in whole) // max(1, len(whole))}")
+    if res.get("ok"):
+        run.check("the user's part arrives when the program in front changes", app_seen is not None,
+                  f"{app_seen:.1f} s after it came to the front" if app_seen is not None else "not within the time")
+    if seconds >= 65:
+        run.check("a whole state comes about once a minute", len(whole) >= 2, f"{len(whole)} whole state(s) at "
+                  + ", ".join(f"{s['t']:g} s" for s in whole))
+    run.check("every user is named with a partial state (users_all)", key in (known.get("users") or {}),
+              f"users put together: {sorted(known.get('users') or {})}")
+    status, users = sim.pcmole.request("GET", "/api/users")
+    if status == 200 and isinstance(users, dict):
+        mine, theirs = dig(known, ["users", key], {}) or {}, users.get(key) or {}
+        keys = ("managed", "status", "logged_in", "date", "limit_minutes", "blocked", "focus_active", "tamper", "profile")
+        differ = {k: (mine.get(k), theirs.get(k)) for k in keys if mine.get(k) != theirs.get(k)}
+        run.check("the state put together from the parts is the one the API serves", not differ and set(known["users"]) == set(users),
+                  f"differences (pushed, served): {differ}" if differ else f"{len(keys)} fields of {key} compared; users "
+                  f"{sorted(known['users'])} / {sorted(users)}")
+
+
+@scenario("soak")
+def sc_soak(sim: Simulator, run: ScenarioRun, p: dict) -> None:
+    """A long run: [minutes=60, up to 720] of ordinary use - stand-in programs taking turns in front with
+    input going on ([use_seconds=240] each), optionally a rest without input after each ([rest_seconds=0]),
+    [apps=["usersim-write.exe", ...]] - while PC Mole is asked how it is every [sample_seconds=30]. At the
+    end: the API answered every time, the service was never degraded, did not restart, its rounds never
+    stood still and no round failed, the agent of this seat stayed the same, the program in front was seen,
+    no counter went backwards, and the time PC Mole counted is the time that was used. It ends early (and
+    says so) when the seat is locked or the user's time runs out. Start it without wait and ask for the
+    result later: scenario_result id=s1 wait=500."""
+    total = _num(p, "minutes", 60, 0.1, 720) * 60
+    use = _num(p, "use_seconds", 240, 2, 3600)
+    rest = _num(p, "rest_seconds", 0, 0, 3600)
+    every = _num(p, "sample_seconds", 30, 0.5, 600)
+    apps = [valid_exe_name(a) for a in as_list(p.get("apps"), ["usersim-write.exe", "usersim-draw.exe", "usersim-read.exe"])]
+    key, payload, why = sim.me()
+    if not key:
+        run.check("this user's state can be read", False, why)
+        return
+    mode = sim.pcmole_mode() or "parental"
+    counted = ("work_minutes", "other_minutes") if mode == "workplace" else ("used_minutes",)
+    sim._check_agent()
+    agents_at_start = set(sim.agent_pids)
+    seq0, m0 = sim.events.seq, time.monotonic()
+    samples: list = []
+    failures: list = []
+    backwards: list = []
+    unseen = 0
+    looked = 0
+    used_seconds = 0.0          # time with input going on, as the simulator made it
+    counted_minutes = 0.0       # what PC Mole added meanwhile (summed day by day: the counters start anew at midnight)
+    last = {k: float(payload.get(k) or 0) for k in counted}
+    last_day = payload.get("date")
+    current: Optional[dict] = None
+    current_cycle = -1
+    stopped = None
+    phase_was = "use"
+    last_tick = time.monotonic()
+    next_sample = m0
+    _active(run)
+    try:
+        while stopped is None and time.monotonic() - m0 < total:
+            now = time.monotonic()
+            cycle, phase, item = soak_phase(now - m0, use, rest, len(apps))
+            if phase_was == "use":
+                used_seconds += now - last_tick
+            last_tick = now
+            if phase != phase_was:
+                run.do("activity", {"mode": "active", "every": 5} if phase == "use" else {"mode": "off"})
+                phase_was = phase
+            if phase == "use" and cycle != current_cycle:
+                if current and current.get("id"):
+                    run.do("close", {"id": current["id"]})
+                current = run.do("fake_app", {"name": apps[item], "title": f"usersim soak {cycle + 1}"})
+                current_cycle = cycle
+                current["since"] = time.monotonic()
+            if now >= next_sample:
+                next_sample = now + every
+                status, st = sim.pcmole.request("GET", "/api/status")
+                _k, me, why = sim.me()
+                row: dict = {"t": round(time.time(), 1), "at": fmt_time(time.time()), "phase": phase}
+                if status != 200 or not isinstance(st, dict) or me is None:
+                    failures.append({"at": row["at"], "status": status, "why": why or str(st)[:200]})
+                    row["failed"] = True
+                else:
+                    info, health = st.get("service_info") or {}, st.get("health") or {}
+                    row.update({"ticks": info.get("ticks"), "started": info.get("started"), "version": info.get("version"),
+                                "degraded": bool(st.get("degraded")), "tick_failures": st.get("tick_failures"),
+                                "dropped": health.get("dropped_messages"), "database": health.get("database"),
+                                "app": me.get("app"), "presence": me.get("presence"),
+                                "remaining": me.get("remaining_minutes"), "out_of_time": me.get("out_of_time"),
+                                **{k: me.get(k) for k in counted}})
+                    if row["degraded"]:
+                        row["why_degraded"] = json.dumps(health)[:600]
+                    if me.get("date") != last_day:      # midnight: the day's counters start anew
+                        run.note(f"the day changed to {me.get('date')} at {row['at'][11:19]}: the counters start anew")
+                        last = {k: 0.0 for k in counted}
+                        last_day = me.get("date")
+                    for k in counted:
+                        value = float(me.get(k) or 0)
+                        if value < last[k] - 0.05:
+                            backwards.append({"at": row["at"], "counter": k, "from": last[k], "to": value})
+                        counted_minutes += max(0.0, value - last[k])
+                        last[k] = value
+                    if phase == "use" and current and current.get("ok") \
+                            and time.monotonic() - current.get("since", 0) > min(20.0, use / 2):
+                        looked += 1
+                        if (me.get("app") or "").lower() != str(current.get("name", "")).lower():
+                            unseen += 1
+                            row["expected_app"] = current.get("name")
+                    if me.get("out_of_time"):
+                        stopped = f"PC Mole says this user is out of time ({me.get('limiting_factor')})"
+                samples.append(row)
+            if sim.events.query(seq0, {"kind": "session", "change": "lock"}):
+                stopped = "the seat was locked"
+            if sim.events.query(seq0, {"kind": ["session_ending", "session_end"]}):
+                stopped = "the session is ending"
+            run.sleep(min(2.0, max(0.2, next_sample - time.monotonic())))
+    finally:
+        elapsed = time.monotonic() - m0
+        ok_samples = [s for s in samples if not s.get("failed")]
+        run.data.update({"mode": mode, "elapsed_minutes": round(elapsed / 60, 1), "samples_taken": len(samples),
+                         "samples": samples[-400:], "api_failures": failures[:50], "backwards": backwards[:50],
+                         "used_minutes_made": round(used_seconds / 60, 1), "counted_minutes": round(counted_minutes, 1)})
+        if stopped:
+            run.note(f"ended after {elapsed / 60:.1f} of {total / 60:g} min: {stopped}")
+        run.check("PC Mole's API answered every time", not failures, f"{len(samples) - len(failures)} of {len(samples)} samples"
+                  + (f"; first failure {failures[0]['at'][11:19]}: {failures[0]['why']}" if failures else ""))
+        if ok_samples:
+            degraded = [s for s in ok_samples if s.get("degraded")]
+            run.check("the service was never degraded", not degraded, f"{len(degraded)} sample(s), first "
+                      f"{degraded[0]['at'][11:19]}: {degraded[0].get('why_degraded')}" if degraded else f"{len(ok_samples)} samples")
+            starts = sorted({str(s.get("started")) for s in ok_samples})
+            run.check("the service did not restart", len(starts) == 1, f"started {', '.join(starts)}"
+                      + ("" if len(starts) == 1 else " (an update, a crash, or the watchdog ended a hung round)"))
+            first, final = ok_samples[0], ok_samples[-1]
+            grown = (final.get("tick_failures") or 0) - (first.get("tick_failures") or 0) if len(starts) == 1 else None
+            run.check("no round of the main loop failed", grown == 0 if grown is not None else None,
+                      f"tick failures {first.get('tick_failures')} -> {final.get('tick_failures')}")
+            still = stalls(ok_samples, "ticks", max(60.0, 2 * every))
+            run.check("the main loop never stood still", not still, f"no new round between {still[0][0][11:19]} and "
+                      f"{still[0][1][11:19]} (at {still[0][2]})" if still else
+                      f"rounds {first.get('ticks')} -> {final.get('ticks')}")
+            lost = (final.get("dropped") or 0) - (first.get("dropped") or 0) if len(starts) == 1 else 0
+            run.check("no message to Home Assistant was dropped", lost == 0, f"dropped messages +{lost}", severity="warn")
+            databases = sorted({str(s.get("database")) for s in ok_samples if s.get("database") is not None})
+            if databases:
+                run.check("the database stayed in order", databases == ["ok"], ", ".join(databases))
+        sim._check_agent()
+        exits = sim.events.query(seq0, {"kind": "agent_exited"})
+        run.check("the agent of this seat stayed the same", not exits and set(sim.agent_pids) == agents_at_start
+                  if stopped is None else None,
+                  f"pid(s) {sorted(agents_at_start)} -> {sorted(sim.agent_pids)}; {len(exits)} exit(s)"
+                  + (f", first at {exits[0]['at'][11:19]}" if exits else ""))
+        if looked:
+            run.check("the program in front was seen", unseen <= max(1, looked // 10),
+                      f"{looked - unseen} of {looked} looks showed the program the simulator had in front")
+        run.check("no counter went backwards", not backwards, f"{backwards[0]}" if backwards else ", ".join(counted))
+        closed = [e for e in sim.events.query(seq0, {"kind": "process_exit"}) if e.get("killed_by_pcmole")]
+        run.check("PC Mole closed none of the stand-in programs", not closed, f"{len(closed)} closed, first "
+                  f"{closed[0].get('name')} at {closed[0]['at'][11:19]}" if closed else "none", severity="warn")
+        made, slack = used_seconds / 60, max(1.5, 0.05 * elapsed / 60)
+        # with rests, what a rest counts as depends on the configuration (idle counts, or not)
+        upper = (elapsed / 60 if rest > 0 else made) + slack
+        if elapsed >= 120 and ok_samples:
+            run.check("the time PC Mole counted is the time that was used", made - slack <= counted_minutes <= upper,
+                      f"{' + '.join(counted)} grew by {counted_minutes:.1f} min; input went on for {made:.1f} of "
+                      f"{elapsed / 60:.1f} min (expected {made - slack:.1f} to {upper:.1f})")
+        told = sim.events.query(seq0, {"kind": ["notification", "dialog"]})
+        run.data["user_was_shown"] = [{"at": e["at"], "title": e.get("title"), "text": e.get("text")} for e in told[:60]]
+        if told:
+            run.note(f"the user was shown {len(told)} message(s), first: {told[0].get('title')!r} at {told[0]['at'][11:19]}")
 
 
 # =============================================================================================

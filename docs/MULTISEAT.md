@@ -59,6 +59,19 @@ sessions (station `RDP-…`). `mode: hydra` does this without checking.
   detected: `aster`, `hydra` or nothing.
 - `mode: off` treats no disconnected session as a seat (also not ASTER's).
 
+## Checking a multiseat PC
+
+The user simulator ([tools/usersim](../tools/usersim/README.md)) has a
+scenario for this. Start one simulator in every seat and run `multiseat` for
+each seat's user: it puts what Windows says about the sessions from that seat
+(station, state, Hydra's flag file and service) next to what PC Mole makes of
+them - the software it found, the session taken as a seat in use, its agent,
+input and the program in front of that seat alone, and the other seats. Its
+result (`data.windows_sessions`, `data.hydra`, `data.pcmole`) is what a report
+about a seat that is not recognised needs. `measure` on two seats at once shows
+that each user's time is counted by itself; `time_up` shows the lock of a seat,
+or what `lock_fallback` does instead.
+
 ## A seat that cannot be locked
 
 With `action: lock` the agent locks the seat (`LockWorkStation`). An ordinary

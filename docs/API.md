@@ -479,6 +479,21 @@ activity* in the tray), and handed to that agent only. They name no user and
 expire after 8 hours. Everything else on that port is answered with 404. The
 port needs no firewall rule: it cannot be reached from another computer.
 
+In parental mode the same server serves **My time** for a limited user
+(`time_limits.my_time`, port `time_limits.my_time_port`), with two requests
+more: `POST /api/me/request` and `POST /api/me/code`, the link in the
+`Authorization` header.
+
+`{"action": "my_page_link", "user": "kevin"}` makes such a link for somebody
+who may send commands: `{"ok": true, "url": "http://127.0.0.1:47393/me?t=...",
+"hours": 8}`, or `{"ok": false, "error": ...}` with what the tray would say
+(the page is switched off, the user has no limit, the server does not run).
+The page shows nothing this API does not serve to the same token, and what it
+can do - ask for time, redeem a parent's code - grants nothing by itself. It is
+there for tests that drive the page (the user simulator's `my_time`) and is
+written to the event log as `my_page_link`. The address opens on the PC itself
+only.
+
 ## User simulator relay
 
 The user simulator ([tools/usersim](../tools/usersim/README.md)) is a test tool:
