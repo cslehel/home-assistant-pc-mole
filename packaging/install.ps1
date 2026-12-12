@@ -194,7 +194,9 @@ function Move-LegacyUserFolders {
             try {
                 [IO.Directory]::Move($old, $now)
                 $script:MovedUserFolders += , @($old, $now)
-            } catch { }
+            } catch {
+                Write-Host "Note: $old could not be renamed ($($_.Exception.Message)); it stays where it is."
+            }
         }
     }
 }

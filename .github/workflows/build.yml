@@ -254,7 +254,9 @@ jobs:
           if ((Get-Service PCLink).Status -ne "Running") { throw "PC Link is not running" }
           Start-Sleep -Seconds 10   # it writes its database
           $cert = (Get-FileHash "$oldData\api-cert.pem").Hash
-          # a user's agent folder, as PC Link's agent leaves it
+          # a user's agent folder, as PC Link's agent leaves it (and none of PC Mole's yet: the agent
+          # that was tried out above has made one)
+          Remove-Item "$env:LOCALAPPDATA\PC Mole" -Recurse -Force -ErrorAction SilentlyContinue
           New-Item -ItemType Directory -Force -Path "$env:LOCALAPPDATA\PCLink\logs" | Out-Null
           "kept" | Set-Content "$env:LOCALAPPDATA\PCLink\logs\agent-1.log"
           Select-String -Path "$oldData\config.yaml" -Pattern "tls_" | ForEach-Object { Write-Host $_.Line }
@@ -302,7 +304,11 @@ jobs:
           $acl = (icacls.exe $data) -join "`n"
           if ($acl -match 'BUILTIN\\Users|Authenticated Users|Everyone') { throw "the data folder is open to ordinary users" }
 
-          if (Test-Path "$env:LOCALAPPDATA\PCLink") { throw "the user's agent folder still has PC Link's name" }
+          if (Test-Path "$env:LOCALAPPDATA\PCLink") {
+            Get-CimInstance Win32_UserProfile | Format-Table LocalPath, Special, Loaded | Out-String | Write-Host
+            Write-Host "LOCALAPPDATA: $env:LOCALAPPDATA; PC Mole there: $(Test-Path "$env:LOCALAPPDATA\PC Mole")"
+            throw "the user's agent folder still has PC Link's name"
+          }
           if ((Get-Content "$env:LOCALAPPDATA\PC Mole\logs\agent-1.log" -TotalCount 1) -ne "kept") { throw "the user's agent folder was not taken over" }
 
           # PC Link's data folder held this run's output: it goes shortly after the installer has ended
