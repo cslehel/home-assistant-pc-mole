@@ -489,6 +489,10 @@ def test_links_and_foreign_entries_are_found_and_put_aside(planted):
     data, outside = planted
     path = str(data)
     me = hardening._own_sid()
+    if me and hardening._owner_sid(path) == "S-1-5-32-544":
+        # an elevated administrator (the workflow's runner): what it creates belongs to the
+        # Administrators group, so nothing here is "somebody else's" - the case this test is about
+        pytest.skip("run as an elevated administrator: new files are owned by Administrators")
     assert me and hardening._owner_sid(path) == me
     assert hardening.is_restricted(path) is False                     # a folder a user made is never "restricted"
     assert hardening._is_reparse_point(str(data / "junc")) and hardening._link_count(str(data / "hard.txt")) == 2

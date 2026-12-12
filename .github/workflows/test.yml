@@ -60,7 +60,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt -r requirements-windows.txt
-      - run: pytest -q
+      # From cmd, not from PowerShell 7 (the default shell here): the code under test starts
+      # Windows PowerShell, which cannot load its own modules - Get-AuthenticodeSignature,
+      # Get-Acl - with the module path PowerShell 7 hands down to what it starts.
+      - shell: cmd
+        run: pytest -q
 
   lint:
     name: Static checks (ruff, mypy)

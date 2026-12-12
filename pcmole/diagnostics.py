@@ -95,6 +95,16 @@ def redact_config_text(text: str) -> str:
     return "# this file is not valid YAML; secrets removed line by line by 'pcmole diagnostics'\n" + "\n".join(lines) + "\n"
 
 
+def _platform_text() -> str:
+    """The system this runs on, in a line - put together from what Python knows without starting
+    a program (``platform.platform()`` runs ``uname -p`` on some systems)."""
+    try:
+        parts = (platform.system(), platform.release(), platform.version(), platform.machine())
+    except Exception:  # noqa: BLE001 - a line of a report, never a reason to have none
+        return sys.platform
+    return " ".join(part for part in parts if part) or sys.platform
+
+
 def _tail(path: str, limit: int = MAX_LOG_BYTES) -> bytes:
     with open(path, "rb") as fh:
         fh.seek(0, os.SEEK_END)
@@ -172,7 +182,7 @@ def build_bundle(target: str, config_path: str, *, check_config: Callable[[], An
             bundle.writestr(name, content)
             names.append(name)
 
-        about = {"pcmole": __version__, "python": sys.version, "platform": platform.platform(),
+        about = {"pcmole": __version__, "python": sys.version, "platform": _platform_text(),
                  "frozen": bool(getattr(sys, "frozen", False)), "made": time.strftime("%Y-%m-%d %H:%M:%S %z"),
                  "config": config_path}
         add("about.json", json.dumps(about, indent=2))
