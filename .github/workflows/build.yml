@@ -261,9 +261,14 @@ jobs:
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "$env:RUNNER_TEMP\extract\pcmole" "$stage\PCLink" -Recurse
           Copy-Item "$stage\PCLink\pcmole.exe" "$stage\PCLink\pclink.exe"
+          # Windows PowerShell started this way inherits PowerShell 7's module path and cannot load its
+          # own modules with it (the service, which starts the installer for real, has the PC's)
+          $modulePath = $env:PSModulePath
+          $env:PSModulePath = [Environment]::GetEnvironmentVariable("PSModulePath", "Machine")
           $run = Start-Process powershell.exe -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$oldData\update-install.log" -ArgumentList @(
             "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "`"$stage\PCLink\install.ps1`"",
             "-InstallDir", "`"$env:ProgramFiles\PCLink`"", "-NoPause")
+          $env:PSModulePath = $modulePath
           $output = Get-Content "$oldData\update-install.log" -Raw -ErrorAction SilentlyContinue
           Write-Host $output
           if ($run.ExitCode) { throw "the takeover failed with exit code $($run.ExitCode)" }
