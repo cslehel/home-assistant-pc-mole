@@ -127,6 +127,17 @@ that user. The service therefore:
   exclusively, so nothing else can listen on it while the service runs) and one
   agent per session, identified by a random token created for that launch.
 
+**Without an agent** the time limits go on, but nothing closes a blocked
+program, reads the website or enforces focus mode - and a user can end the
+agent again and again, or keep it from connecting with a program that fills the
+places for agents that have not introduced themselves yet. The service notices
+either (`agent_killed`, `agent_silent`). With `agent.required: lock` (or
+`logoff`) it also acts: the seat of a limited user who has rules, blocked items
+or focus mode on, and whose agent has not reported for
+`agent.required_after_seconds` (two minutes - longer than the watchdog needs to
+put a new agent in a silent one's place), is locked or logged off, with a
+message that says why. The default is `off`.
+
 What a modified agent *can* do is described in
 [PRESENCE.md](PRESENCE.md#signals-gathered-by-the-per-session-agent): claim to
 be idle when idle time is not counted, and report a different program name to
@@ -135,6 +146,13 @@ file names; a renamed executable is not recognised. The `site_unknown` flag (a w
 address the agent could not read) can only make focus mode stricter. A
 modified agent that leaves it out gains nothing it could not already gain by
 reporting another site.
+
+A website that is only known from a window title - the address bar could not be
+read yet, or UI Automation is resting after failing - is good enough for a block
+list and never for an allow list: with `url_method: uia` focus mode does not take
+such a page for an allowed site (a page can put any name into its title), unless
+`focus.allow_unknown_sites` is set. With `url_method: title` the title is all
+there is; that is the documented limit of that method.
 
 ## The parent PIN
 
@@ -243,6 +261,14 @@ network surface (besides the outgoing update check and the mDNS announcement).
   `api.allow_config_edit`, which is off unless you switch it on - rewrite
   `config.yaml`, which includes `commands:` that run as SYSTEM. Treat the
   token like an administrator password.
+- A token that can be tried from the network (an `api.host` other than this PC) must be at least
+  **12 characters** long; a shorter one is a configuration error. `setup-api` and `api-token` make
+  32 characters.
+- The event log says **who asked**: every entry made by a command through the API records which
+  token it came with and from which address (`origin`: "admin token from 192.168.1.20"), a request
+  from the "My time" page the user it belongs to. "Who gave Kevin two hours" has an answer.
+- Minutes that come through the API are **bounded where they are stored** (a day for daily figures,
+  a week for weekly ones), whoever sends them.
 - **Separate everyday control from administration** with `api.admin_token`:
   the configuration, reloading it, the custom commands, installing a PC
   Link update and `launch` with a command line of its own (`"command"`: the
@@ -300,6 +326,25 @@ network surface (besides the outgoing update check and the mDNS announcement).
   understate what a user did on *other* PCs - never what was used on this
   one. Figures that stop arriving are kept, not forgotten.
 
+## What keeps it running
+
+- **The main loop has a watchdog.** Every step of a round is isolated against errors, but a call
+  into Windows that never returns would stop counting and enforcing for everybody while the API
+  keeps answering. When one round has not finished after `time_limits.watchdog_seconds` (five
+  minutes) the service writes where every thread stands to its log and ends itself; Windows starts
+  it again a few seconds later.
+- **Account changes do not hold the loop up.** Blocking a login can take many seconds (`net.exe`,
+  a slow domain controller); it runs on a thread of its own, and the loop - and every API call -
+  goes on meanwhile.
+- **The database is backed up every day** (`storage.backups`, three copies next to it). A database
+  that is found corrupt is moved aside and the newest sound copy takes its place - with it what was
+  set from Home Assistant and lives nowhere else: rules, the block list, limit overrides, the bonus.
+- **A database that cannot be opened is no reason not to run.** The limits of `config.yaml` are
+  enforced from memory, the service reports itself as degraded and says why, and the file is tried
+  again every minute; what was counted meanwhile is added to it.
+- **A `config.yaml` that stops loading costs the last edit, not the limits** - at the start of the
+  service and while it runs - and Home Assistant is told either way.
+
 ## Why not literally unkillable
 
 Making the service impossible to stop **even by an administrator** would
@@ -337,7 +382,9 @@ make a machine unbootable. The standard-user boundary achieves the actual goal
 3. The service is installed and **hardened** (the default).
 4. `block_method: logon_hours` (default) or `disable_account` is set so the
    user also can't simply log back in after being logged off.
-5. Optionally set a BIOS/UEFI password and disable booting from USB, so the
+5. With rules, a block list or focus mode in use: `agent.required: lock`, so that a seat whose
+   agent is kept away does not stay usable.
+6. Optionally set a BIOS/UEFI password and disable booting from USB, so the
    account can't be reset offline. (Beyond the scope of this software, but it's
    the last mile of the same threat model.)
 

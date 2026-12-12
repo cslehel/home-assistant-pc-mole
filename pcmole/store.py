@@ -9,15 +9,20 @@ import heapq
 import json
 import logging
 import os
+import pathlib
 import re
+import shutil
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 log = logging.getLogger(__name__)
+
+_ISO_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS usage (
@@ -42,7 +47,7 @@ CREATE TABLE IF NOT EXISTS settings (
     PRIMARY KEY (user, key)
 );
 CREATE TABLE IF NOT EXISTS events (
-    ts REAL NOT NULL, user TEXT, kind TEXT NOT NULL, detail TEXT
+    ts REAL NOT NULL, user TEXT, kind TEXT NOT NULL, detail TEXT, origin TEXT
 );
 CREATE INDEX IF NOT EXISTS events_ts ON events (ts);
 CREATE TABLE IF NOT EXISTS usage_hourly (
@@ -63,8 +68,46 @@ CACHE_DAYS = 16
 # The schema's version, kept in the database as PRAGMA user_version (0 = a database from
 # before versions were kept; its tables are the same as version 1's).  To change the
 # schema: raise the number and add the step that takes a database there to _MIGRATIONS.
-SCHEMA_VERSION = 1
-_MIGRATIONS: dict[int, Any] = {}   # version -> callable(connection), run inside a transaction
+SCHEMA_VERSION = 2
+
+
+def _add_event_origin(db: sqlite3.Connection) -> None:
+    """Version 2: who asked for what an event records (``events.origin``: the API token's level
+    and the address it came from).  A new database already has the column."""
+    if "origin" not in {row[1] for row in db.execute("PRAGMA table_info(events)")}:
+        db.execute("ALTER TABLE events ADD COLUMN origin TEXT")
+
+
+_MIGRATIONS: dict[int, Any] = {2: _add_event_origin}   # version -> callable(connection), run inside a transaction
+
+BACKUP_MARK = ".bak-"   # <database>.bak-<day>: the nightly copies (Store.backup), newest restored when the file is corrupt
+MAX_ORIGIN = 80
+
+
+def backup_files(path: str) -> list[str]:
+    """The backups of the database at ``path``, newest first."""
+    folder, base = os.path.dirname(os.path.abspath(path)), os.path.basename(path) + BACKUP_MARK
+    try:
+        names = [n for n in os.listdir(folder) if n.startswith(base) and _ISO_DAY_RE.match(n[len(base):])]
+    except OSError:
+        return []
+    return [os.path.join(folder, n) for n in sorted(names, reverse=True)]
+
+
+def database_is_sound(path: str) -> bool:
+    """Does the SQLite file at ``path`` pass the integrity check?  (Opened read-only.)"""
+    try:
+        db = sqlite3.connect(pathlib.Path(os.path.abspath(path)).as_uri() + "?mode=ro", uri=True)
+    except sqlite3.Error:
+        return False
+    try:
+        verdict = db.execute("PRAGMA quick_check(1)").fetchone()
+        db.execute("SELECT user, key, value FROM settings LIMIT 1").fetchall()
+        return bool(verdict) and str(verdict[0]).lower() == "ok"
+    except sqlite3.Error:
+        return False
+    finally:
+        db.close()
 
 
 def hour_key(when: datetime) -> str:
@@ -79,9 +122,6 @@ class UsageTotals:
     browsing: float = 0.0
 
 
-_ISO_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-
-
 def _dated_key_day(key: str) -> Optional[str]:
     """Return the ISO day a per-day setting key ends with, else None."""
     if ":" not in key:
@@ -93,25 +133,45 @@ def _dated_key_day(key: str) -> Optional[str]:
 class Store:
     GLOBAL = "_global"
 
-    def __init__(self, path: str = ":memory:"):
+    def __init__(self, path: str = ":memory:", fallback: bool = False):
+        """``fallback``: when the database file cannot be opened (locked by another program, a
+        disk that cannot be written), start with a database in memory instead of not at all -
+        see :attr:`unavailable` and :meth:`reopen`."""
         self.path = path
         self.recovered_from: Optional[str] = None   # where a corrupt database was moved to, if it was
+        self.restored_from: Optional[str] = None    # ... and the backup that took its place, if one did
+        self.unavailable: Optional[str] = None      # why the file could not be opened: everything is in memory only
+        self.last_backup: Optional[str] = None      # the newest backup made by this run
         if path != ":memory:":
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         self._lock = threading.RLock()
+        self._who = threading.local()               # .origin: who asked for what is being logged (said_by)
+        # "today" for what is kept in memory and for the defaults of purge / history: the
+        # orchestrator hands over its own clock (time_limits.time_zone), so the store does not
+        # reckon in the PC's local date while everything else reckons in the service's
+        self.today: Callable[[], date] = date.today
         try:
             self._db = self._open(path)
         except sqlite3.DatabaseError as exc:
             # "file is not a database" / "database disk image is malformed".  A database
             # that is merely locked or cannot be opened (OperationalError) is not ours to
             # throw away.
-            if path == ":memory:" or isinstance(exc, sqlite3.OperationalError):
+            if path == ":memory:":
                 raise
-            self.recovered_from = self._move_aside(path)
-            log.error("the database %s is corrupt (%s); it was moved to %s and a new, empty one is used - "
-                      "usage statistics and settings made from Home Assistant start afresh",
-                      path, exc, self.recovered_from)
-            self._db = self._open(path)
+            if isinstance(exc, sqlite3.OperationalError):
+                if not fallback:
+                    raise
+                # Not ours to throw away, and no reason not to run: what config.yaml limits is
+                # enforced from memory until the file can be opened (reopen), and the service
+                # says that it is degraded.  What was counted before is not known meanwhile.
+                self.unavailable = str(exc) or type(exc).__name__
+                log.error("the database %s cannot be opened (%s); running from memory until it can - usage "
+                          "counted before, and what was set from Home Assistant, is not known meanwhile",
+                          path, self.unavailable)
+                self._db = self._open(":memory:")
+            else:
+                self.recovered_from = self._move_aside(path)
+                self._db = self._open_restored(path, exc)
         # memory caches ------------------------------------------------------
         self._usage: dict[tuple[str, str], UsageTotals] = {}
         self._apps: dict[tuple[str, str], dict[str, float]] = {}
@@ -123,6 +183,9 @@ class Store:
         self._dirty_sites: set[tuple[str, str]] = set()
         self._dirty_rules: set[tuple[str, str]] = set()
         self._dirty_work: set[tuple[str, str]] = set()
+        # per table, the names of a dirty day that changed since the last flush: only those rows
+        # are written (a day that is dirty without names here is written whole)
+        self._changed: dict[str, dict[tuple[str, str], set[str]]] = {"app": {}, "site": {}, "rule": {}, "work": {}}
         self._settings: dict[tuple[str, str], Any] = {}
         self._hourly: dict[tuple[str, str, str, str], float] = {}   # seconds not written yet
         self._load_settings()
@@ -146,6 +209,33 @@ class Store:
             db.close()
             raise
         return db
+
+    def _open_restored(self, path: str, why: Exception) -> sqlite3.Connection:
+        """The database after a corrupt one was moved aside: the newest backup that passes the
+        check (:meth:`backup`), else a new, empty one."""
+        for candidate in backup_files(path):
+            if not database_is_sound(candidate):
+                log.warning("the backup %s does not pass the check; trying an older one", candidate)
+                continue
+            try:
+                shutil.copyfile(candidate, path)
+                db = self._open(path)
+            except (OSError, sqlite3.DatabaseError) as exc:
+                log.warning("the backup %s could not be restored (%s)", candidate, exc)
+                for leftover in (path, path + "-wal", path + "-shm"):
+                    try:
+                        os.remove(leftover)
+                    except OSError:
+                        pass
+                continue
+            self.restored_from = candidate
+            log.error("the database %s is corrupt (%s); it was moved to %s and the backup %s was restored - "
+                      "what was counted and set after that backup is lost", path, why, self.recovered_from, candidate)
+            return db
+        log.error("the database %s is corrupt (%s); it was moved to %s and a new, empty one is used - "
+                  "usage statistics and settings made from Home Assistant start afresh",
+                  path, why, self.recovered_from)
+        return self._open(path)
 
     @staticmethod
     def _migrate(db: sqlite3.Connection) -> None:
@@ -190,12 +280,11 @@ class Store:
         return target
 
     # -- usage --------------------------------------------------------------
-    @staticmethod
-    def _cached_day(day_iso: str) -> bool:
+    def _cached_day(self, day_iso: str) -> bool:
         """Is a day recent enough to keep in memory once read?  Older days (the history
         sensor, an old week's summary) are read from the database each time instead of
         filling memory for the whole retention period."""
-        return day_iso >= (date.today() - timedelta(days=CACHE_DAYS)).isoformat()
+        return day_iso >= (self.today() - timedelta(days=CACHE_DAYS)).isoformat()
 
     def usage(self, user: str, day: date) -> UsageTotals:
         """The day's totals.  (A copy for an old day that is not in memory: change them with ``add_usage``.)"""
@@ -238,13 +327,32 @@ class Store:
                 cache[key] = bucket
         return bucket
 
+    def _touched(self, table: str, dirty: set, key: tuple[str, str], name: str) -> None:
+        """Note that ``name`` of the day ``key`` changed (lock held).  A day that was already
+        dirty without a list of names (marked whole) stays whole."""
+        names = self._changed[table].get(key)
+        if names is None and key in dirty:
+            return
+        if names is None:
+            names = self._changed[table][key] = set()
+        names.add(name)
+        dirty.add(key)
+
+    def _rows_to_write(self, table: str, cache: dict, key: tuple[str, str]) -> list[tuple[str, float]]:
+        """The rows of a dirty day a flush writes: the names that changed, or the whole day."""
+        bucket = cache.get(key, {})
+        names = self._changed[table].get(key)
+        if names is None:
+            return list(bucket.items())
+        return [(name, bucket[name]) for name in names if name in bucket]
+
     def add_app(self, user: str, day: date, app: str, seconds: float) -> None:
         if seconds <= 0 or not app:
             return
         with self._lock:
             bucket = self._bucket(self._apps, "app_usage", "app", user, day, keep=True)
             bucket[app] = bucket.get(app, 0.0) + seconds
-            self._dirty_apps.add((user.lower(), day.isoformat()))
+            self._touched("app", self._dirty_apps, (user.lower(), day.isoformat()), app)
 
     def add_site(self, user: str, day: date, domain: str, seconds: float) -> None:
         if seconds <= 0 or not domain:
@@ -252,7 +360,7 @@ class Store:
         with self._lock:
             bucket = self._bucket(self._sites, "site_usage", "domain", user, day, keep=True)
             bucket[domain] = bucket.get(domain, 0.0) + seconds
-            self._dirty_sites.add((user.lower(), day.isoformat()))
+            self._touched("site", self._dirty_sites, (user.lower(), day.isoformat()), domain)
 
     def add_hourly(self, user: str, when: datetime, kind: str, name: str, seconds: float) -> None:
         """Per-hour detail behind the "last N hours" report (``kind``: app | game | site)."""
@@ -296,7 +404,7 @@ class Store:
         with self._lock:
             bucket = self._bucket(self._rules, "rule_usage", "rule", user, day, keep=True)
             bucket[rule] = bucket.get(rule, 0.0) + seconds
-            self._dirty_rules.add((user.lower(), day.isoformat()))
+            self._touched("rule", self._dirty_rules, (user.lower(), day.isoformat()), rule)
 
     def rule_seconds(self, user: str, day: date, rule: str) -> float:
         with self._lock:
@@ -323,7 +431,7 @@ class Store:
         with self._lock:
             bucket = self._bucket(self._work, "work_usage", "kind", user, day, keep=True)
             bucket[kind] = bucket.get(kind, 0.0) + seconds
-            self._dirty_work.add((user.lower(), day.isoformat()))
+            self._touched("work", self._dirty_work, (user.lower(), day.isoformat()), kind)
 
     def work_day(self, user: str, day: date) -> dict[str, float]:
         """Seconds per kind of one day."""
@@ -386,6 +494,38 @@ class Store:
         return {"days": days, "active_seconds": sum(days.values()),
                 "apps": ranked(apps), "sites": ranked(sites), "games": ranked(games)}
 
+    def export_days(self, user: str, start: date, end: date) -> list[dict[str, Any]]:
+        """Everything recorded about ``user`` from ``start`` to ``end`` (both inclusive), one
+        entry per day that has anything: the totals in minutes and the programs, games and
+        websites (``{name: minutes}``); in workplace mode also the split into work, other,
+        idle ... (``work``).  Read from the database in one pass per table."""
+        user = user.lower()
+        span = (user, start.isoformat(), end.isoformat())
+        days: dict[str, dict[str, Any]] = {}
+
+        def entry(day: str) -> dict[str, Any]:
+            return days.setdefault(day, {"date": day, "total_minutes": 0.0, "gaming_minutes": 0.0,
+                                         "browsing_minutes": 0.0, "apps": {}, "games": {}, "sites": {}})
+
+        with self._lock:
+            self.flush()
+            for day, active, gaming, browsing in self._db.execute(
+                    "SELECT day, active, gaming, browsing FROM usage WHERE user=? AND day>=? AND day<=?", span):
+                entry(day).update(total_minutes=round(active / 60, 1), gaming_minutes=round(gaming / 60, 1),
+                                  browsing_minutes=round(browsing / 60, 1))
+            for day, name, secs in self._db.execute(
+                    "SELECT day, app, seconds FROM app_usage WHERE user=? AND day>=? AND day<=? ORDER BY seconds DESC", span):
+                kind, _, plain = name.partition(":")
+                target = "games" if kind == "game" and plain else "apps"
+                entry(day)[target][plain if kind in ("app", "game") and plain else name] = round(secs / 60, 1)
+            for day, name, secs in self._db.execute(
+                    "SELECT day, domain, seconds FROM site_usage WHERE user=? AND day>=? AND day<=? ORDER BY seconds DESC", span):
+                entry(day)["sites"][name] = round(secs / 60, 1)
+            for day, kind, secs in self._db.execute(
+                    "SELECT day, kind, seconds FROM work_usage WHERE user=? AND day>=? AND day<=?", span):
+                entry(day).setdefault("work", {})[kind] = round(secs / 60, 1)
+        return [days[day] for day in sorted(days)]
+
     def count_events(self, user: Optional[str], kind: str, since_ts: float, until_ts: float) -> int:
         """How many events of ``kind`` were logged from ``since_ts`` up to (not including)
         ``until_ts``, for ``user`` or - with None - for everybody."""
@@ -402,7 +542,7 @@ class Store:
                 return 0
 
     def history(self, user: str, days: int = 7, today: Optional[date] = None) -> list[dict[str, Any]]:
-        today = today or date.today()
+        today = today or self.today()
         out = []
         for offset in range(days - 1, -1, -1):
             day = today - timedelta(days=offset)
@@ -460,20 +600,33 @@ class Store:
             return {k: v for (u, k), v in self._settings.items() if u == user.lower()}
 
     # -- events -------------------------------------------------------------
+    @contextmanager
+    def said_by(self, origin: Optional[str]):
+        """Events logged on this thread inside the block record ``origin``: who asked for what
+        they describe ("admin token from 192.168.1.20").  The API wraps a command in it, so
+        "who gave Kevin two hours" has an answer."""
+        previous = getattr(self._who, "origin", None)
+        self._who.origin = str(origin)[:MAX_ORIGIN] if origin else None
+        try:
+            yield
+        finally:
+            self._who.origin = previous
+
     def log_event(self, user: Optional[str], kind: str, detail: str = "") -> None:
         with self._lock:
             try:
                 self._db.execute(
-                    "INSERT INTO events(ts, user, kind, detail) VALUES(?,?,?,?)",
-                    (time.time(), (user or "").lower() or None, kind, detail[:500]),
+                    "INSERT INTO events(ts, user, kind, detail, origin) VALUES(?,?,?,?,?)",
+                    (time.time(), (user or "").lower() or None, kind, detail[:500], getattr(self._who, "origin", None)),
                 )
             except sqlite3.Error as exc:  # never let logging break the service
                 log.debug("event insert failed: %s", exc)
 
     def recent_events(self, n: int = 20, user: Optional[str] = None, kind: Optional[str] = None,
                       since: Optional[float] = None) -> list[dict[str, Any]]:
-        sql = "SELECT ts, user, kind, detail FROM events"
-        where, params = [], []
+        sql = "SELECT ts, user, kind, detail, origin FROM events"
+        where: list[str] = []
+        params: list[Any] = []
         if user:
             where.append("user=?")
             params.append(user.lower())
@@ -489,7 +642,8 @@ class Store:
         params.append(int(n))
         with self._lock:
             rows = self._db.execute(sql, params).fetchall()
-        return [{"ts": ts, "user": u, "kind": k, "detail": d} for ts, u, k, d in rows]
+        # "origin": who asked for it (see said_by); None for what the service did by itself
+        return [{"ts": ts, "user": u, "kind": k, "detail": d, "origin": o} for ts, u, k, d, o in rows]
 
     # -- maintenance --------------------------------------------------------
     def flush(self) -> None:
@@ -515,28 +669,28 @@ class Store:
                         (user, day, t.active, t.gaming, t.browsing),
                     )
                 for user, day in self._dirty_apps:
-                    for app, secs in self._apps.get((user, day), {}).items():
+                    for app, secs in self._rows_to_write("app", self._apps, (user, day)):
                         self._db.execute(
                             "INSERT INTO app_usage(user, day, app, seconds) VALUES(?,?,?,?) "
                             "ON CONFLICT(user, day, app) DO UPDATE SET seconds=excluded.seconds",
                             (user, day, app, secs),
                         )
                 for user, day in self._dirty_sites:
-                    for domain, secs in self._sites.get((user, day), {}).items():
+                    for domain, secs in self._rows_to_write("site", self._sites, (user, day)):
                         self._db.execute(
                             "INSERT INTO site_usage(user, day, domain, seconds) VALUES(?,?,?,?) "
                             "ON CONFLICT(user, day, domain) DO UPDATE SET seconds=excluded.seconds",
                             (user, day, domain, secs),
                         )
                 for user, day in self._dirty_rules:
-                    for rule, secs in self._rules.get((user, day), {}).items():
+                    for rule, secs in self._rows_to_write("rule", self._rules, (user, day)):
                         self._db.execute(
                             "INSERT INTO rule_usage(user, day, rule, seconds) VALUES(?,?,?,?) "
                             "ON CONFLICT(user, day, rule) DO UPDATE SET seconds=excluded.seconds",
                             (user, day, rule, secs),
                         )
                 for user, day in self._dirty_work:
-                    for kind, secs in self._work.get((user, day), {}).items():
+                    for kind, secs in self._rows_to_write("work", self._work, (user, day)):
                         self._db.execute(
                             "INSERT INTO work_usage(user, day, kind, seconds) VALUES(?,?,?,?) "
                             "ON CONFLICT(user, day, kind) DO UPDATE SET seconds=excluded.seconds",
@@ -555,6 +709,8 @@ class Store:
             self._dirty_sites.clear()
             self._dirty_rules.clear()
             self._dirty_work.clear()
+            for names in self._changed.values():
+                names.clear()
             self._hourly.clear()
             self._evict()
 
@@ -579,7 +735,7 @@ class Store:
         battery or on purpose) must not make the real recent history look old."""
         if retention_days <= 0:
             return
-        today = today or date.today()
+        today = today or self.today()
         with self._lock:
             try:
                 newest = self._newest_day()
@@ -612,10 +768,106 @@ class Store:
                 except sqlite3.Error as exc:
                     log.debug("store maintenance after purge failed: %s", exc)
 
+    # -- backup -------------------------------------------------------------------
+    def backup(self, keep: int = 3) -> Optional[str]:
+        """Write a copy of the database next to it (``<database>.bak-<day>``, one per day) and
+        keep the ``keep`` newest; returns the copy's path, None when none was made.
+
+        A corrupt database is moved aside at the next start - and what a parent set from Home
+        Assistant lives nowhere else: rules, the block list, limit overrides, today's bonus.
+        With a backup the newest sound copy takes the corrupt file's place (``_open_restored``).
+        SQLite writes the copy in one statement while the service runs (``VACUUM INTO``)."""
+        if self.path == ":memory:" or self.unavailable is not None or keep <= 0:
+            return None
+        target = f"{self.path}{BACKUP_MARK}{self.today().isoformat()}"
+        tmp = target + ".tmp"
+        with self._lock:
+            self.flush()
+            try:
+                if os.path.lexists(tmp):
+                    os.remove(tmp)
+                self._db.execute("VACUUM INTO ?", (tmp,))
+                if not database_is_sound(tmp):
+                    raise sqlite3.DatabaseError("the copy does not pass the integrity check")
+                os.replace(tmp, target)
+            except (sqlite3.Error, OSError) as exc:
+                log.warning("the database could not be backed up to %s: %s", target, exc)
+                try:
+                    os.remove(tmp)
+                except OSError:
+                    pass
+                return None
+        for old in backup_files(self.path)[max(1, int(keep)):]:
+            try:
+                os.remove(old)
+            except OSError as exc:
+                log.debug("could not remove the old backup %s: %s", old, exc)
+        self.last_backup = target
+        return target
+
+    # -- a database that could not be opened at start ------------------------------------
+    def reopen(self) -> bool:
+        """Try the database file again after a start without it (:attr:`unavailable`).  When it
+        opens, what was counted in memory meanwhile is added to what the file holds, settings
+        made meanwhile are written over the file's, and the file is used from then on.  True
+        when the file is in use (also when it always was)."""
+        if self.unavailable is None:
+            return True
+        with self._lock:
+            try:
+                db = self._open(self.path)
+            except sqlite3.DatabaseError as exc:
+                self.unavailable = str(exc) or type(exc).__name__
+                return False
+            self.flush()   # what is in memory goes into the memory database, from where it is copied
+            memory = self._db
+            try:
+                db.execute("BEGIN")
+                for user, day, active, gaming, browsing in memory.execute("SELECT user, day, active, gaming, browsing FROM usage"):
+                    db.execute(
+                        "INSERT INTO usage(user, day, active, gaming, browsing) VALUES(?,?,?,?,?) ON CONFLICT(user, day) "
+                        "DO UPDATE SET active=active+excluded.active, gaming=gaming+excluded.gaming, "
+                        "browsing=browsing+excluded.browsing", (user, day, active, gaming, browsing))
+                for table, column in (("app_usage", "app"), ("site_usage", "domain"), ("rule_usage", "rule"),
+                                      ("work_usage", "kind")):
+                    for user, day, name, secs in memory.execute(f"SELECT user, day, {column}, seconds FROM {table}"):
+                        db.execute(
+                            f"INSERT INTO {table}(user, day, {column}, seconds) VALUES(?,?,?,?) "
+                            f"ON CONFLICT(user, day, {column}) DO UPDATE SET seconds=seconds+excluded.seconds",
+                            (user, day, name, secs))
+                for row in memory.execute("SELECT user, hour, kind, name, seconds FROM usage_hourly"):
+                    db.execute(
+                        "INSERT INTO usage_hourly(user, hour, kind, name, seconds) VALUES(?,?,?,?,?) "
+                        "ON CONFLICT(user, hour, kind, name) DO UPDATE SET seconds=seconds+excluded.seconds", row)
+                for row in memory.execute("SELECT user, key, value FROM settings"):
+                    db.execute("INSERT INTO settings(user, key, value) VALUES(?,?,?) "
+                               "ON CONFLICT(user, key) DO UPDATE SET value=excluded.value", row)
+                for row in memory.execute("SELECT ts, user, kind, detail, origin FROM events"):
+                    db.execute("INSERT INTO events(ts, user, kind, detail, origin) VALUES(?,?,?,?,?)", row)
+                db.execute("COMMIT")
+            except sqlite3.Error as exc:
+                log.warning("the database %s opened, but what was counted meanwhile could not be added (%s); "
+                            "staying in memory", self.path, exc)
+                try:
+                    db.execute("ROLLBACK")
+                except sqlite3.Error:
+                    pass
+                db.close()
+                self.unavailable = str(exc) or type(exc).__name__
+                return False
+            memory.close()
+            self._db = db
+            for cache in (self._usage, self._apps, self._sites, self._rules, self._work, self._settings):
+                cache.clear()
+            self._load_settings()
+            self.unavailable = None
+        log.warning("the database %s can be opened again; it is in use from now on", self.path)
+        return True
+
     def _evict(self, today: Optional[date] = None) -> None:
         """Forget cached day buckets older than ``CACHE_DAYS`` that hold nothing unwritten
         (lock held); they are read from the database again when asked for."""
-        horizon = ((today or date.today()) - timedelta(days=CACHE_DAYS)).isoformat()
+        horizon = ((today or self.today()) - timedelta(days=CACHE_DAYS)).isoformat()
         for cache, dirty in ((self._usage, self._dirty_usage), (self._apps, self._dirty_apps),
                              (self._sites, self._dirty_sites), (self._rules, self._dirty_rules),
                              (self._work, self._dirty_work)):

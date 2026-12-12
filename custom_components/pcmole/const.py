@@ -60,6 +60,12 @@ EVENT_SAME_SECONDS = 2.0
 # announced itself at another address while it could not be reached at the configured one.
 ISSUE_WRONG_PC = "wrong_pc"
 ISSUE_MOVED = "pc_moved"
+# ... and what a PC reports that needs a person (not fixable from here; each says what to do):
+# the service is degraded, a monitored account is an administrator, tampering is suspected.
+ISSUE_SERVICE = "service_problem"
+ISSUE_ADMIN = "admin_account"
+ISSUE_TAMPER = "tamper"
+ATTENTION_ISSUES = (ISSUE_SERVICE, ISSUE_ADMIN, ISSUE_TAMPER)
 # Device registry identifier of the "all PCs" roll-up device.
 ROLLUP_DEVICE_ID = "all_pcs"
 
@@ -81,13 +87,14 @@ USER_TRIGGERS = [
     "time_up", "warning", "grace_started", "logged_in", "logged_off", "login_blocked", "login_unblocked", "bedtime",
     "focus_started", "focus_ended", "break_due", "app_limit_reached", "app_closed", "reward_claimed",
     "screenshot_taken", "presence_away", "presence_back", "app_close_failed", "lock_failed", "tamper",
-    "time_requested", "time_request_approved", "time_request_denied", "time_request_expired", "profile_changed",
-    "weekly_summary",
+    "agent_required", "offline_code_used", "offline_code_refused", "time_requested", "time_request_approved",
+    "time_request_denied", "time_request_expired", "profile_changed", "weekly_summary", "blocklist_changed",
+    "rules_changed",
 ]
 PC_TRIGGERS = [
     "started", "config_reloaded", "mode_changed", "workplace_changed", "parent_unlocked", "pin_wrong",
     "pin_locked_out", "reboot_pending", "updates_available", "usb_changed", "printer_error", "degraded",
-    "config_invalid",
+    "config_invalid", "pcmole_update_available",
 ]
 
 

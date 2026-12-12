@@ -54,6 +54,7 @@ from typing import Any, Callable, Optional
 from . import __version__, codesign
 from .config import UpdatesConfig
 from .runtime import app_dir, is_frozen
+from .statekeys import Pc
 
 log = logging.getLogger(__name__)
 
@@ -339,15 +340,15 @@ class SelfUpdate:
             latest = self._latest or self.installed
             available = bool(self._latest and is_newer(self._latest, self.installed))
             return {
-                "pcmole_installed_version": self.installed,
-                "pcmole_latest_version": latest,
+                Pc.PCMOLE_INSTALLED_VERSION: self.installed,
+                Pc.PCMOLE_LATEST_VERSION: latest,
                 "pcmole_update_available": available,
-                "pcmole_update_in_progress": self._status in ("downloading", "installing"),
-                "pcmole_update_release_url": self._release_url,
-                "pcmole_update_summary": self._summary,
-                "pcmole_update_release_notes": self._notes,
-                "pcmole_update_percentage": self._percentage if self._status == "downloading" else None,
-                "pcmole_update_info": {
+                Pc.PCMOLE_UPDATE_IN_PROGRESS: self._status in ("downloading", "installing"),
+                Pc.PCMOLE_UPDATE_RELEASE_URL: self._release_url,
+                Pc.PCMOLE_UPDATE_SUMMARY: self._summary,
+                Pc.PCMOLE_UPDATE_RELEASE_NOTES: self._notes,
+                Pc.PCMOLE_UPDATE_PERCENTAGE: self._percentage if self._status == "downloading" else None,
+                Pc.PCMOLE_UPDATE_INFO: {
                     "status": self._status,
                     "error": self._error,
                     "last_check": (datetime.fromtimestamp(self._last_check, timezone.utc).isoformat(timespec="seconds")

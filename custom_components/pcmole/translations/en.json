@@ -98,12 +98,17 @@
       "app_close_failed": "{subtype} had an app that could not be closed",
       "lock_failed": "{subtype} had a seat that could not be locked",
       "tamper": "{subtype} may have tampered with PC Mole",
+      "agent_required": "{subtype} had a seat locked or logged off because its agent was not running",
+      "offline_code_used": "{subtype} got more time with a code",
+      "offline_code_refused": "{subtype} typed too many wrong codes for more time",
       "time_requested": "{subtype} asked for more time",
       "time_request_approved": "{subtype} got a time request approved",
       "time_request_denied": "{subtype} got a time request denied",
       "time_request_expired": "{subtype} had a time request expire",
       "profile_changed": "{subtype} was switched to another profile",
       "weekly_summary": "{subtype} has a new weekly summary",
+      "blocklist_changed": "{subtype} had the list of blocked apps and websites changed",
+      "rules_changed": "{subtype} had the app and website rules changed",
       "started": "Service started",
       "config_reloaded": "Configuration reloaded",
       "mode_changed": "Switched between parental and workplace mode",
@@ -116,7 +121,8 @@
       "usb_changed": "USB devices changed",
       "printer_error": "Printer reported an error",
       "degraded": "Service is not working properly",
-      "config_invalid": "Started from the last working configuration"
+      "config_invalid": "Configuration could not be loaded (the last working one is in force)",
+      "pcmole_update_available": "Has a PC Mole update available"
     }
   },
   "issues": {
@@ -160,6 +166,18 @@
           "unknown": "The PC is no longer configured."
         }
       }
+    },
+    "service_problem": {
+      "title": "PC Mole on {name} is not working properly",
+      "description": "The PC Mole service on {name} reports a problem: {reason}.\n\nWhile it lasts, time limits and rules may not be enforced as configured. If it is about config.yaml, run `pcmole.exe check-config` on the PC and correct the file - the settings from before stay in force until it loads. Otherwise look at the log in `C:\\ProgramData\\PC Mole\\logs` (`pcmole.exe diagnostics` collects what a report needs). This goes away by itself once the service works normally again."
+    },
+    "admin_account": {
+      "title": "A monitored account on {name} is an administrator",
+      "description": "These accounts are monitored by PC Mole and are administrators of {name}: {accounts}.\n\nAn administrator can stop the service or change its configuration with one \"Yes\" in a Windows prompt, whatever PC Mole does. Make each of them a standard account (Windows Settings, Accounts, Other users, Change account type) and keep a separate administrator account for the parents. This goes away by itself at the next check, a few minutes after the change."
+    },
+    "tamper": {
+      "title": "Possible tampering with PC Mole on {name}",
+      "description": "PC Mole noticed signs that it was worked around on {name}: {users}.\n\nThe reason is on each user's \"tampering reason\" sensor: the agent was ended again and again or stopped reporting, a forged report arrived, or the PC's clock or time zone was changed. Talk to whoever it is; with `agent.required` in config.yaml a seat whose agent stays away is locked. Clear the warning with the user's \"clear tampering warning\" button once it is dealt with."
     },
     "pc_moved": {
       "title": "{name} announced itself at a new address",
@@ -320,7 +338,7 @@
     },
     "block": {
       "name": "Pause access",
-      "description": "Pause a user's computer access now (log off and block login).",
+      "description": "Pause a user's computer access now (log off and block login). With minutes or a time the pause ends by itself; without, it lasts until it is lifted.",
       "fields": {
         "device_id": {
           "name": "PC",
@@ -329,6 +347,18 @@
         "user": {
           "name": "User",
           "description": "Windows login name of the user."
+        },
+        "minutes": {
+          "name": "Minutes",
+          "description": "The pause ends after this many minutes."
+        },
+        "until": {
+          "name": "Until",
+          "description": "The pause ends at this time (today, or tomorrow when that time has passed). Not together with minutes."
+        },
+        "pin": {
+          "name": "Parent PIN",
+          "description": "Needed for actions that loosen a limit when a parent PIN is configured and not unlocked."
         }
       }
     },

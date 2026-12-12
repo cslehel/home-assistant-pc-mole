@@ -23,6 +23,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Optional
 
 from .config import WindowsUpdateConfig
+from .statekeys import Pc
 
 log = logging.getLogger(__name__)
 
@@ -91,8 +92,8 @@ class WindowsUpdate:
         self._wake = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._state: dict[str, Any] = {
-            "pending_updates": None, "update_details": {"updates": [], "error": None, "status": "unknown"},
-            "reboot_pending": None, "reboot_reasons": [], "last_update_check": None, "last_update_install": None,
+            Pc.PENDING_UPDATES: None, Pc.UPDATE_DETAILS: {"updates": [], "error": None, "status": "unknown"},
+            Pc.REBOOT_PENDING: None, "reboot_reasons": [], Pc.LAST_UPDATE_CHECK: None, "last_update_install": None,
         }
         self._reboot_checked = 0.0
         self._next_search = 0.0
@@ -118,7 +119,7 @@ class WindowsUpdate:
             pending, reasons = reboot_pending()
             with self._lock:
                 changed = pending != self._state.get("reboot_pending")
-                self._state["reboot_pending"] = pending
+                self._state[Pc.REBOOT_PENDING] = pending
                 self._state["reboot_reasons"] = reasons
             self._reboot_checked = now
             if changed and pending and self._on_change:
@@ -168,7 +169,7 @@ class WindowsUpdate:
                     details["status"] = "installing"
                 else:
                     details["error"] = "the update install could not be started"
-                self._state["update_details"] = details
+                self._state[Pc.UPDATE_DETAILS] = details
             if ok:
                 # "installing" is only known to end by searching again; do that soon instead of
                 # leaving the status until the next regular check hours later.
@@ -198,7 +199,7 @@ class WindowsUpdate:
             return
         with self._lock:
             # a new dict: the old one may be in a snapshot another thread is serialising
-            self._state["update_details"] = dict(self._state["update_details"], status="checking")
+            self._state[Pc.UPDATE_DETAILS] = dict(self._state["update_details"], status="checking")
         try:
             import pythoncom  # type: ignore
             import win32com.client  # type: ignore
@@ -218,10 +219,10 @@ class WindowsUpdate:
                     raise RuntimeError(failure)
                 with self._lock:
                     previous = self._state.get("pending_updates")
-                    self._state["pending_updates"] = len(updates)
-                    self._state["update_details"] = {"updates": updates, "error": None, "status": "ok",
+                    self._state[Pc.PENDING_UPDATES] = len(updates)
+                    self._state[Pc.UPDATE_DETAILS] = {"updates": updates, "error": None, "status": "ok",
                                                      "checked": _now_iso()}
-                    self._state["last_update_check"] = _now_iso()
+                    self._state[Pc.LAST_UPDATE_CHECK] = _now_iso()
                     if last_install:
                         self._state["last_update_install"] = last_install
                 log.info("Windows Update: %d pending update(s)", len(updates))
@@ -232,8 +233,8 @@ class WindowsUpdate:
         except Exception as exc:  # noqa: BLE001
             log.warning("Windows Update search failed: %s", exc)
             with self._lock:
-                self._state["update_details"] = {"updates": [], "error": str(exc), "status": "error"}
-                self._state["last_update_check"] = _now_iso()
+                self._state[Pc.UPDATE_DETAILS] = {"updates": [], "error": str(exc), "status": "error"}
+                self._state[Pc.LAST_UPDATE_CHECK] = _now_iso()
 
     @staticmethod
     def _query_updates(client) -> tuple[list[dict[str, Any]], Optional[str]]:

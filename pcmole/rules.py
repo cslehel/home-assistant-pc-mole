@@ -22,7 +22,9 @@ from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
 from .config import AppRule, FocusConfig, UserPolicy
+from .messages import Messages
 from .models import Activity
+from .statekeys import Rule
 from .store import Store
 from .util import NO_LIMIT, domain_from_url, window_status, windows_cover
 
@@ -113,12 +115,13 @@ def focus_allows(focus: FocusConfig, activity: Activity, extra_allow: Optional[l
             allow_apps.add(_norm_exe(item))
         else:
             allow_sites.append(item)
-    if activity.domain is not None or activity.category not in ("gaming", "app"):
+    if activity.browser or activity.domain is not None or activity.category not in ("gaming", "app"):
         # a browser: judge by site / category, not by the browser executable
-        if activity.site_unknown:
-            # a web app or --app window whose address could not be read: whatever its title or
-            # start address suggests, it is not an allow-listed site (nor is it allowed because
-            # the browser itself is allow-listed), unless the parent allowed such windows
+        if activity.site_unknown or activity.site_guessed:
+            # a web app or --app window whose address could not be read, or a page whose site is
+            # only known from its title: whatever the title or start address suggests, it is not
+            # an allow-listed site (nor is it allowed because the browser itself is allow-listed),
+            # unless the parent allowed such windows
             return bool(focus.allow_unknown_sites)
         if _sites_match(activity, allow_sites):
             return True
@@ -170,12 +173,12 @@ class RuleStatus:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "name": self.name, "enabled": self.enabled, "active_now": self.matched, "blocked": self.blocked,
-            "limit_minutes": self.limit_minutes, "used_minutes": round(self.used_seconds / 60, 1),
-            "remaining_minutes": self.remaining_minutes, "in_allowed_hours": self.in_hours,
+            "name": self.name, Rule.ENABLED: self.enabled, "active_now": self.matched, "blocked": self.blocked,
+            Rule.LIMIT_MINUTES: self.limit_minutes, "used_minutes": round(self.used_seconds / 60, 1),
+            Rule.REMAINING_MINUTES: self.remaining_minutes, "in_allowed_hours": self.in_hours,
             "weekly_limit_minutes": self.weekly_limit_minutes,
             "weekly_used_minutes": round(self.weekly_used_seconds / 60, 1),
-            "weekly_remaining_minutes": self.weekly_remaining_minutes,
+            Rule.WEEKLY_REMAINING_MINUTES: self.weekly_remaining_minutes,
             "exceeded": self.exceeded, "reason": self.reason or None, "action": self.action,
         }
 
@@ -218,6 +221,13 @@ class _UserRt:
 
 
 _covers = windows_cover
+_FOCUS_DEFAULT_MESSAGE = FocusConfig().message
+
+
+def focus_text(messages: Messages, focus: FocusConfig) -> str:
+    """What a user is told when focus mode does not allow something: the text of the user's
+    ``focus.message`` - or, when that was left as it is, the one of the language in force."""
+    return messages("focus_message") if focus.message == _FOCUS_DEFAULT_MESSAGE else focus.message
 
 
 def rule_loosens(old: AppRule, new: AppRule) -> bool:
@@ -250,6 +260,7 @@ class RuleEngine:
     def __init__(self, store: Store, week_start_index: int = 0):
         self.store = store
         self.week_start_index = week_start_index   # 0 = Monday (time_limits.week_start)
+        self.messages = Messages()   # the texts the user sees (the orchestrator hands over the configured ones)
         self._rt: dict[str, _UserRt] = {}
 
     def week_start(self, day: date) -> date:
@@ -303,7 +314,8 @@ class RuleEngine:
         if minutes is None:
             self.store.delete_setting(user, key)
         else:
-            self.store.set_setting(user, key, NO_LIMIT if int(minutes) < 0 else int(minutes))
+            # (at most a day: a typing error in a script must not become a limit of a googol minutes)
+            self.store.set_setting(user, key, NO_LIMIT if minutes < 0 else int(min(minutes, 1440)))
         self.store.log_event(user, "rule_limit_today", f"{slug}={minutes}")
 
     def rule_weekly_limit(self, user: str, rule: AppRule) -> Optional[int]:
@@ -328,7 +340,7 @@ class RuleEngine:
         if minutes is None:
             self.store.delete_setting(user, key)
         else:
-            self.store.set_setting(user, key, int(minutes))
+            self.store.set_setting(user, key, NO_LIMIT if minutes < 0 else int(min(minutes, 7 * 1440)))
         self.store.log_event(user, "rule_weekly_limit", f"{slug}={minutes}")
 
     # -- status --------------------------------------------------------------------
@@ -403,10 +415,13 @@ class RuleEngine:
         if activity is None or not activity.is_active or not enforcing or agent_foreground:
             return []
         now_ts = now.timestamp()
+        text = self.messages
         decisions: list[RuleDecision] = []
-        # a web app window without a readable address is closed like a tab (Ctrl+W closes the
-        # window), not by ending the whole browser; the usual escalation follows if that fails
-        is_browser_site = activity.domain is not None or activity.site_unknown
+        # Whatever a browser shows - a website, a web app window without a readable address, a
+        # new tab, its settings - is closed like a tab (Ctrl+W), not by ending the whole browser:
+        # a new tab during focus mode used to cost every open page, the allowed ones too.  The
+        # usual escalation (the program, then the lock) follows if that fails.
+        is_browser_site = activity.browser or activity.domain is not None or activity.site_unknown
         app_label = (activity.app or "").rsplit(".exe", 1)[0] or activity.app or "this app"
 
         for rule in policy.rules:
@@ -419,16 +434,16 @@ class RuleEngine:
                     rt.last_notify[rule.slug] = now_ts
                 what = activity.domain or app_label
                 if rule.blocked:
-                    msg = rule.message or f"{what} is not allowed."
+                    msg = rule.message or text("rule_not_allowed", what=what)
                 elif not st.in_hours:
-                    msg = rule.message or f"{what} is not allowed at this time of day."
+                    msg = rule.message or text("rule_not_now", what=what)
                 elif st.reason.startswith("weekly"):
-                    msg = rule.message or f"Your time for {rule.name} this week ({st.weekly_limit_minutes} min) is used up."
+                    msg = rule.message or text("rule_week_used", rule=rule.name, minutes=st.weekly_limit_minutes)
                 else:
-                    msg = rule.message or f"Your daily time for {rule.name} ({st.limit_minutes} min) is used up."
+                    msg = rule.message or text("rule_day_used", rule=rule.name, minutes=st.limit_minutes)
                 decisions.append(RuleDecision(
-                    kind=rule.action, source="rule", slug=rule.slug, title=f"{rule.name}: not allowed now",
-                    message=msg + (" It is being closed." if rule.action == "close" else ""),
+                    kind=rule.action, source="rule", slug=rule.slug, title=text("rule_title", rule=rule.name),
+                    message=msg + (" " + text("being_closed") if rule.action == "close" else ""),
                     level="critical" if rule.action == "close" else "warning", notify=notify,
                     close_tab=is_browser_site and bool(rule.sites or rule.categories) and _norm_exe(activity.app or "") not in {_norm_exe(a) for a in rule.apps},
                     app=activity.app, minutes_left=0,
@@ -450,28 +465,22 @@ class RuleEngine:
                 if fresh:
                     warned |= applicable
                     minutes_left = max(1, math.ceil(eff / 60))
-                    plural = 's' if minutes_left != 1 else ''
-                    if by_hours:
-                        text = (f"{rule.name} is only allowed for about {minutes_left} more minute{plural} "
-                                f"(the end of its allowed hours).")
-                    else:
-                        text = (f"You have about {minutes_left} minute{plural} of {rule.name} "
-                                f"left {'this week' if weekly else 'today'}.")
+                    warning = "rule_warn_hours" if by_hours else "rule_warn_week" if weekly else "rule_warn_day"
                     decisions.append(RuleDecision(
                         kind="warn", source="rule", slug=rule.slug,
-                        title=f"{rule.name}: {minutes_left} min left",
-                        message=text,
+                        title=text("rule_warn_title", rule=rule.name, n=minutes_left),
+                        message=text(warning, rule=rule.name, n=minutes_left),
                         level="warning", app=activity.app, minutes_left=minutes_left,
                     ))
 
-        if (focus_active and not (unknown_site_pending and activity.site_unknown)
+        if (focus_active and not (unknown_site_pending and (activity.site_unknown or activity.site_guessed))
                 and not focus_allows(policy.focus, activity, focus_extra_allow)):
             notify = _repeat_due(now_ts, rt.last_notify.get("focus"))
             if notify:
                 rt.last_notify["focus"] = now_ts
             decisions.append(RuleDecision(
-                kind=policy.focus.action, source="focus", slug="focus", title="Focus mode",
-                message=policy.focus.message + (" It is being closed." if policy.focus.action == "close" else ""),
+                kind=policy.focus.action, source="focus", slug="focus", title=text("focus_title"),
+                message=focus_text(text, policy.focus) + (" " + text("being_closed") if policy.focus.action == "close" else ""),
                 level="warning", notify=notify, close_tab=is_browser_site, app=activity.app,
             ))
         return decisions

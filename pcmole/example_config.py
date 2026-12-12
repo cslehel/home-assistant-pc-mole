@@ -19,12 +19,18 @@ def _load() -> str:
     return EMBEDDED
 
 
-EMBEDDED = r'''# ======================================================================
+EMBEDDED = r'''# yaml-language-server: $schema=https://raw.githubusercontent.com/cslehel/home-assistant-pc-mole/main/config.schema.json
+# ======================================================================
 # Home Assistant PC Mole - configuration
 # ----------------------------------------------------------------------
 # Copy to  C:\ProgramData\PC Mole\config.yaml  (or run: pcmole.exe init-config)
-# Validate with:  pcmole.exe check-config
+# After EVERY edit run:  pcmole.exe check-config
+#   It says whether the file loads and lists what it is warned about - a misspelt
+#   setting name is ignored, and that is the one place that says so before the
+#   service does.  (Home Assistant shows the same list: "Configuration warnings".)
 # (From a Python install use "python -m pcmole" in place of "pcmole.exe".)
+# The first line of this file lets an editor with the YAML language server
+# complete setting names and underline a misspelt one while you type.
 # The service watches this file and applies most changes without a restart
 # (storage / logging / ports need one - the log tells you).
 # ======================================================================
@@ -70,6 +76,14 @@ hardware_sensors:
 # ----------------------------------------------------------------------
 mode: parental
 
+# The language of what the person at the PC is shown - the warnings, the tray, the
+# "My time" page: en (default), hu, de, fr or es.  Single texts can be replaced with
+# a family's own words; pcmole/messages.py lists the names and their placeholders.
+# language: en
+# messages:
+#   time_over: "That's it for today!"
+#   warn_daily: "{n} minutes, then the PC goes off."
+
 workplace:                       # only used with mode: workplace
   # what counts as work: programs (process names), websites (and their subdomains) and
   # site categories (activity.site_categories); a browser is judged by its website
@@ -99,6 +113,8 @@ time_limits:
   #   disable_account - set the account-disabled flag
   #   logoff_only     - do not block login, only log the user off
   block_method: logon_hours
+  # watchdog_seconds: 300        # the service ends itself (Windows starts it again) when one round of
+  #                                its main loop has not finished after this long; 0: never
   manage_unknown_users: false    # apply default_policy to users not listed below
   week_start: mon                # first day of the week for weekly budgets
   # time_zone: Europe/Budapest   # reckon days, allowed hours and bedtimes in this zone, whatever
@@ -157,6 +173,22 @@ time_limits:
     expire_minutes: 30           # an unanswered request lapses
     max_per_day: 5
 
+  # "My time": a limited user opens a page with their own figures from the tray - what is
+  # left today and this week, bedtime, their rules, why something was closed - and asks for
+  # more time there.  On 127.0.0.1 only, behind a link only the user's own session gets.
+  # my_time: true
+  # my_time_port: 47393
+  #
+  # Codes for more time when Home Assistant cannot be reached (a trip, an outage): one secret
+  # per amount, kept in any authenticator app on a parent's phone.  The six digits the app
+  # shows are typed into "My time"; each code works once.  `pcmole.exe offline-code --minutes 30`
+  # makes a secret and says what to enter in the app.
+  # offline_codes:
+  #   valid_seconds: 120         # a code is taken this long after the app showed it (30 to 3600)
+  #   codes:                     # minutes: secret - one secret per amount
+  #     15: "PUT-THE-SECRET-FOR-15-MINUTES-HERE"
+  #     30: "ANOTHER-SECRET-FOR-30-MINUTES"
+
   # Profiles: sets of overrides to switch between from Home Assistant (the "profile"
   # select of each user, or the pcmole.set_profile action). A profile may set
   # daily_limit_minutes, weekly_limit_minutes, allowed_hours, bedtime, wake_time and
@@ -169,6 +201,14 @@ time_limits:
   #     bedtime: "22:00"
   #   exam_week:
   #     daily_limit_minutes: {weekdays: 30, weekend: 60}
+  #
+  # The days a profile is in force by itself: dates, ranges of dates (without a year: every
+  # year) and days of the week.  Dates come before days.  The profile is switched when what
+  # the calendar asks for changes; in between one chosen by hand stays.  A user block can
+  # have its own `profile_schedule:` instead.
+  # profile_schedule:
+  #   holiday: ["2026-12-21..2027-01-04", "07-01..08-31"]
+  #   weekend: [sat, sun]
 
   # Break reminders (20-20-20 rule) for everyone; a user block can set its own.
   breaks:
@@ -207,13 +247,18 @@ time_limits:
           sites: [roblox.com]
           daily_limit_minutes: {weekdays: 30, weekend: 60}
       focus:                     # focus / homework mode (switch + duration in HA)
+        # (a browser named here - chrome.exe - is allowed with its empty tabs, its settings and
+        # every page that is not a website; without it a new tab is closed as a tab, the pages
+        # of allow_sites stay open)
         allow_apps: [winword.exe, excel.exe, code.exe]
         # a single host of a bigger site (docs.google.com) is matched through the page's address,
         # which needs activity.url_method: uia; otherwise name the whole site (google.com)
         allow_sites: [khanacademy.org, wikipedia.org, docs.google.com]
         allow_categories: [education]
-        # a web app / --app browser window whose address cannot be read is closed during focus;
-        # allow_unknown_sites: true lets such windows stay (default false)
+        # a web app / --app browser window whose address cannot be read is closed during focus,
+        # and so is a page whose website is only known from its window title (the address bar
+        # could not be read): a page can call itself anything.  allow_unknown_sites: true lets
+        # such windows stay (default false)
         default_minutes: 60
         counts_toward_limit: false   # homework time is free
         # schedule: {weekdays: 16:00-17:00}   # automatic focus windows
@@ -295,7 +340,8 @@ api:                             # local REST/WebSocket API + setup page (docs/A
   enabled: false                 # set true for the Home Assistant integration
   host: 127.0.0.1                # 0.0.0.0 for the integration (then a token is mandatory)
   port: 47392
-  # token: change-me             # required for writes (commands, config edits) and for any access off this PC
+  # token: change-me-12-chars    # required for writes (commands, config edits) and for any access off this PC;
+  #                                at least 12 characters when the API is reachable from the network
   # read_token: also-change-me   # can only read; once set, reading from this PC needs a token too
   #                                (without it every user logged in on the PC can read the API)
   # admin_token: a-third-one     # once set, only this token may read / write this file, reload it,
@@ -335,6 +381,12 @@ agent:
   volume_control: true           # volume / mute entities per user
   display_control: true          # a "display" switch per user: turn that seat's monitor off / on
   watchdog_seconds: 90           # restart an agent that runs but has been silent this long (0: never)
+  # The agent is what closes a blocked program and enforces focus mode; its user can end it.
+  # required: lock | logoff - the seat of a limited user with rules, blocked items or focus mode
+  # whose agent has not reported for required_after_seconds is locked (or logged off).  off: time
+  # limits go on and the user is flagged, but the rules have nothing to act on meanwhile.
+  # required: "off"
+  # required_after_seconds: 120
 
 multiseat:                       # several seats in use at once (docs/MULTISEAT.md)
   mode: auto                     # auto: ASTER seats by their name, Hydra Multi-Seat seats while Hydra is on
@@ -344,6 +396,119 @@ multiseat:                       # several seats in use at once (docs/MULTISEAT.
 
 logging:
   level: INFO
+
+# storage:
+#   retention_days: 90           # usage and events older than this are deleted (at least 8)
+#   backups: 3                   # copies of the database kept next to it, one per day (0: none). When the
+#                                  database is found corrupt, the newest sound copy takes its place - and
+#                                  with it what was set from Home Assistant: rules, the block list, limits.
+
+# ======================================================================
+# Every other setting, with its default.  The settings above are the ones
+# most setups touch; these are listed so that every name PC Mole reads is
+# in this file (a test holds the two against each other).
+# ----------------------------------------------------------------------
+# device:
+#   id: ""                         # the PC's id in Home Assistant (default: made from its name). Do not
+#                                    change it later: the entities in Home Assistant are tied to it.
+#   manufacturer: home-assistant-pc-mole
+#   model: Windows PC
+#
+# telemetry:
+#   disk_io: true                  # disk read / write rate sensors
+#   battery: true                  # battery sensors (a laptop)
+#   devices_interval_seconds: 300  # how often USB devices are looked for (usb_devices)
+#   printers_interval_seconds: 60  # how often the printers are asked (printers)
+#
+# hardware_sensors:
+#   lhm_http_url: http://127.0.0.1:8085/data.json   # LibreHardwareMonitor's web server (backend: lhm_http)
+#   storage_interval_seconds: 300  # drives are asked this often only (asking wakes them)
+#   include: []                    # regular expressions on "hardware/sensor type/name": only these sensors ...
+#   exclude: []                    # ... and never these
+#   max_sensors: 80                # at most this many sensors (-1: no limit)
+#   memory: false
+#   controller: false              # fan controllers
+#   psu: false
+#   battery: false
+#
+# time_limits:
+#   tick_seconds: 5                # how often time is counted and the limits are looked at (0.2 to 60)
+#   unblock_on_stop: false         # true: logins are given back whenever the service stops
+#   reassert_block_seconds: 300    # how often a login block is made sure of
+#   pin_max_attempts: 5            # wrong PINs before the PIN is locked for pin_lockout_seconds
+#   parent_pin_sha256: ""          # the older, unsalted form of parent_pin_hash; still accepted
+#   users:
+#     - name: kevin
+#       block_login: true          # false: out of time means logged off, but the login stays open
+#       count_locked: false        # true: time with the screen locked counts too
+#       idle_threshold_seconds: 600    # the same as idle_threshold_minutes, in seconds
+#       rules:
+#         - name: Example
+#           message: "Not now."    # what the user is told instead of the built-in sentence
+#       focus:
+#         allow_unknown_sites: false
+#         message: "Focus mode is on - this app is not allowed right now."
+#       breaks:
+#         title: "Time for a short break"
+#         message: "Look at something 20 feet (6 m) away for 20 seconds."
+#
+# activity:
+#   display_off_min_idle_seconds: 30   # a display that is off counts as away after this long without input
+#   fullscreen_heuristic: true     # an unknown program in full screen is taken for a game
+#   track_unmanaged_users: true    # usage statistics also for accounts without a limit
+#   history_days: 7                # days in the "time used" history attribute (1 to 60)
+#   report_hours: 10               # the "usage in the last N hours" sensor
+#   # The lists below have long built-in defaults (pcmole/config.py); setting one replaces it:
+#   browsers: [chrome.exe, msedge.exe, firefox.exe]         # programs whose windows are websites
+#   games: [javaw.exe, robloxplayerbeta.exe]                # always a game
+#   not_games: []                                           # never a game
+#   launchers: [steam.exe, epicgameslauncher.exe]           # game launchers: not games themselves
+#   game_paths: ['\steamapps\common\']                      # a program from such a folder is a game
+#   game_title_patterns: ['^Minecraft', '^Roblox']          # ... or one with such a window title (regular expressions)
+#   non_game_fullscreen: [vlc.exe, powerpnt.exe]            # full screen, and still no game
+#   media_apps: [vlc.exe, spotify.exe]                      # players: a film in one of them is "watching"
+#
+# agent:
+#   python_path: ""                # the Python that runs the agents (Python install only; default: the service's)
+#   heartbeat_seconds: 15          # an agent reports at least this often, also when nothing changed
+#   audio_poll_seconds: 6          # how often sound and volume are looked at
+#   media_poll_seconds: 6          # ... and what is playing
+#   ipc_host: 127.0.0.1            # where the agents reach the service (this PC only)
+#   ipc_port: 47391
+#   relaunch_backoff_seconds: 15   # the wait before an agent that exited is started again (doubles up to ...)
+#   relaunch_backoff_max_seconds: 300
+#   log_level: INFO
+#
+# storage:
+#   path: ""                       # the database (default: %ProgramData%\PC Mole\pcmole.db)
+#   flush_seconds: 30              # how often what was counted is written to disk
+#
+# logging:
+#   path: ""                       # the folder of the logs (default: %ProgramData%\PC Mole\logs)
+#   max_bytes: 2000000             # a log file is rotated at this size
+#
+# power:
+#   wol_broadcast: 255.255.255.255 # where the "wol" command sends its packet
+#   wol_port: 9
+#
+# screenshots:
+#   quality: 60                    # JPEG quality (1 to 100)
+#   keep: 20                       # images kept per user with save_to_disk
+#
+# api:
+#   push_interval_seconds: 5       # how often the state is pushed to Home Assistant
+#
+# fleet:
+#   peer_timeout_seconds: 180      # a PC Home Assistant stopped reporting is forgotten after this
+#
+# commands:
+#   - name: Example
+#     command: example.exe
+#     user: kevin                  # run_as: user - only in this user's session (default: every active one)
+# apps:
+#   - name: Example
+#     launch: example.exe
+#     user: kevin                  # only in this user's session
 '''
 
 EXAMPLE_CONFIG = _load()

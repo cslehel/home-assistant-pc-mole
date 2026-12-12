@@ -15,6 +15,7 @@ from typing import Any, Optional
 from . import __version__
 from .config import AppRule, Config, UserPolicy
 from .models import HwReading
+from .statekeys import Pc, Rule, User, nested, rule_key
 from .util import slugify
 
 USER_STATUS_OPTIONS = ["logged_off", "active", "idle", "away", "locked", "disconnected"]
@@ -45,12 +46,17 @@ USER_TRIGGERS = {
     "app_close_failed": "had an app that could not be closed",
     "lock_failed": "had a seat that could not be locked",
     "tamper": "may have tampered with PC Mole",
+    "agent_required": "had a seat locked or logged off because its agent was not running",
+    "offline_code_used": "got more time with a code",
+    "offline_code_refused": "typed too many wrong codes for more time",
     "time_requested": "asked for more time",
     "time_request_approved": "got a time request approved",
     "time_request_denied": "got a time request denied",
     "time_request_expired": "had a time request expire",
     "profile_changed": "was switched to another profile",
     "weekly_summary": "has a new weekly summary",
+    "blocklist_changed": "had the list of blocked apps and websites changed",
+    "rules_changed": "had the app and website rules changed",
 }
 PC_TRIGGERS = {
     "started": "service started",
@@ -65,7 +71,8 @@ PC_TRIGGERS = {
     "usb_changed": "USB devices changed",
     "printer_error": "printer reported an error",
     "degraded": "service is not working properly",
-    "config_invalid": "started from the last working configuration",
+    "config_invalid": "configuration could not be loaded (the last working one is in force)",
+    "pcmole_update_available": "has a PC Mole update available",
 }
 
 # why a user is flagged as possibly tampering (the ``tamper_reason`` of the user payload)
@@ -86,7 +93,8 @@ UNRECORDED_ATTRIBUTES: dict[str, list[str]] = {
     "presence_details": ["reason", "idle_seconds", "input_idle_seconds", "controller", "audio",
                          "media_playing", "display", "display_required", "fullscreen", "screensaver",
                          "windows_present"],
-    "activity_details": ["app", "exe", "title", "domain", "url"],
+    "activity_details": ["app", "exe", "title", "domain", "url", "closed"],
+    "pause_details": ["remaining_minutes"],
     "media": ["title", "artist", "app", "status", "source"],
     "history": ["history"],
     "break_details": ["continuous_minutes", "next_break_in_minutes"],
@@ -307,86 +315,89 @@ class EntityFactory:
     def pc_entities(self, snapshot: dict[str, Any]) -> list[Entity]:
         e: list[Entity] = []
         s = self.sensor
-        e.append(s("cpu_percent", "CPU usage", "cpu_percent", unit="%", state_class="measurement", icon="mdi:cpu-64-bit", precision=0))
-        e.append(s("cpu_frequency", "CPU frequency", "cpu_freq_mhz", unit="MHz", device_class="frequency", state_class="measurement", enabled=False, precision=0))
-        e.append(s("memory_percent", "Memory usage", "memory_percent", unit="%", state_class="measurement", icon="mdi:memory", precision=0))
-        e.append(s("memory_used", "Memory used", "memory_used_gb", unit="GB", device_class="data_size", state_class="measurement", precision=1))
-        e.append(s("swap_percent", "Swap usage", "swap_percent", unit="%", state_class="measurement", icon="mdi:memory", enabled=False, precision=0))
+        e.append(s("cpu_percent", "CPU usage", Pc.CPU_PERCENT, unit="%", state_class="measurement", icon="mdi:cpu-64-bit", precision=0))
+        e.append(s("cpu_frequency", "CPU frequency", Pc.CPU_FREQ_MHZ, unit="MHz", device_class="frequency", state_class="measurement", enabled=False, precision=0))
+        e.append(s("memory_percent", "Memory usage", Pc.MEMORY_PERCENT, unit="%", state_class="measurement", icon="mdi:memory", precision=0))
+        e.append(s("memory_used", "Memory used", Pc.MEMORY_USED_GB, unit="GB", device_class="data_size", state_class="measurement", precision=1))
+        e.append(s("swap_percent", "Swap usage", Pc.SWAP_PERCENT, unit="%", state_class="measurement", icon="mdi:memory", enabled=False, precision=0))
         for letter in snapshot.get("disks", []):
             key = slugify(letter)
             e.append(s(f"disk_{key}_percent", f"Disk {letter.upper()}: usage", f"disk_{key}_percent", unit="%", state_class="measurement", icon="mdi:harddisk", precision=0))
             e.append(s(f"disk_{key}_free", f"Disk {letter.upper()}: free", f"disk_{key}_free_gb", unit="GB", device_class="data_size", state_class="measurement", icon="mdi:harddisk", precision=1))
         if self.cfg.telemetry.disk_io:
-            e.append(s("disk_read_rate", "Disk read", "disk_read_mbps", unit="MB/s", state_class="measurement", icon="mdi:harddisk", enabled=False, precision=1))
-            e.append(s("disk_write_rate", "Disk write", "disk_write_mbps", unit="MB/s", state_class="measurement", icon="mdi:harddisk", enabled=False, precision=1))
+            e.append(s("disk_read_rate", "Disk read", Pc.DISK_READ_MBPS, unit="MB/s", state_class="measurement", icon="mdi:harddisk", enabled=False, precision=1))
+            e.append(s("disk_write_rate", "Disk write", Pc.DISK_WRITE_MBPS, unit="MB/s", state_class="measurement", icon="mdi:harddisk", enabled=False, precision=1))
         if self.cfg.telemetry.network:
-            e.append(s("network_rx", "Network download", "net_rx_mbps", unit="Mbit/s", device_class="data_rate", state_class="measurement", icon="mdi:download-network", precision=2))
-            e.append(s("network_tx", "Network upload", "net_tx_mbps", unit="Mbit/s", device_class="data_rate", state_class="measurement", icon="mdi:upload-network", precision=2))
-        e.append(s("last_boot", "Last boot", "last_boot", device_class="timestamp", diagnostic=True))
-        e.append(s("uptime", "Uptime", "uptime_hours", unit="h", device_class="duration", state_class="measurement", diagnostic=True, enabled=False, precision=1))
-        e.append(s("process_count", "Processes", "process_count", icon="mdi:application-cog", state_class="measurement", diagnostic=True, enabled=False))
+            e.append(s("network_rx", "Network download", Pc.NET_RX_MBPS, unit="Mbit/s", device_class="data_rate", state_class="measurement", icon="mdi:download-network", precision=2))
+            e.append(s("network_tx", "Network upload", Pc.NET_TX_MBPS, unit="Mbit/s", device_class="data_rate", state_class="measurement", icon="mdi:upload-network", precision=2))
+        e.append(s("last_boot", "Last boot", Pc.LAST_BOOT, device_class="timestamp", diagnostic=True))
+        e.append(s("uptime", "Uptime", Pc.UPTIME_HOURS, unit="h", device_class="duration", state_class="measurement", diagnostic=True, enabled=False, precision=1))
+        e.append(s("process_count", "Processes", Pc.PROCESS_COUNT, icon="mdi:application-cog", state_class="measurement", diagnostic=True, enabled=False))
         if snapshot.get("gpu_name"):
-            e.append(s("gpu_load", "GPU usage", "gpu_load", unit="%", state_class="measurement", icon="mdi:expansion-card", precision=0))
-            e.append(s("gpu_memory_percent", "GPU memory usage", "gpu_memory_percent", unit="%", state_class="measurement", icon="mdi:expansion-card", precision=0))
-            e.append(s("gpu_temperature", "GPU temperature", "gpu_temperature", unit="°C", device_class="temperature", state_class="measurement", precision=0))
-            e.append(s("gpu_power", "GPU power", "gpu_power", unit="W", device_class="power", state_class="measurement", enabled=False, precision=0))
-            e.append(s("gpu_name", "GPU", "gpu_name", icon="mdi:expansion-card", diagnostic=True, enabled=False))
+            e.append(s("gpu_load", "GPU usage", Pc.GPU_LOAD, unit="%", state_class="measurement", icon="mdi:expansion-card", precision=0))
+            e.append(s("gpu_memory_percent", "GPU memory usage", Pc.GPU_MEMORY_PERCENT, unit="%", state_class="measurement", icon="mdi:expansion-card", precision=0))
+            e.append(s("gpu_temperature", "GPU temperature", Pc.GPU_TEMPERATURE, unit="°C", device_class="temperature", state_class="measurement", precision=0))
+            e.append(s("gpu_power", "GPU power", Pc.GPU_POWER, unit="W", device_class="power", state_class="measurement", enabled=False, precision=0))
+            e.append(s("gpu_name", "GPU", Pc.GPU_NAME, icon="mdi:expansion-card", diagnostic=True, enabled=False))
         if snapshot.get("battery_percent") is not None:
-            e.append(s("battery", "Battery", "battery_percent", unit="%", device_class="battery", state_class="measurement"))
-            e.append(self.binary_sensor("battery_charging", "Battery charging", "battery_plugged", device_class="battery_charging"))
-        e.append(s("active_sessions", "Active sessions", "active_sessions", icon="mdi:account-multiple", state_class="measurement", attributes_key="sessions"))
-        e.append(s("logged_in_users", "Logged in users", "logged_in_users", icon="mdi:account-group"))
-        e.append(self.binary_sensor("any_user_active", "Someone is using the PC", "any_user_active", device_class="occupancy"))
-        e.append(self.binary_sensor("anyone_present", "Someone is at the PC", "anyone_present", device_class="presence", icon="mdi:account-eye"))
-        e.append(s("mac_address", "MAC address", "mac", icon="mdi:ethernet", diagnostic=True, attributes_key="interfaces"))
-        e.append(s("ip_address", "IP address", "ip", icon="mdi:ip-network", diagnostic=True))
-        e.append(s("agent_status", "Service", "service_status", icon="mdi:cog", diagnostic=True, attributes_key="service_info"))
+            e.append(s("battery", "Battery", Pc.BATTERY_PERCENT, unit="%", device_class="battery", state_class="measurement"))
+            e.append(self.binary_sensor("battery_charging", "Battery charging", Pc.BATTERY_PLUGGED, device_class="battery_charging"))
+        e.append(s("active_sessions", "Active sessions", Pc.ACTIVE_SESSIONS, icon="mdi:account-multiple", state_class="measurement", attributes_key=Pc.SESSIONS))
+        e.append(s("logged_in_users", "Logged in users", Pc.LOGGED_IN_USERS, icon="mdi:account-group"))
+        e.append(self.binary_sensor("any_user_active", "Someone is using the PC", Pc.ANY_USER_ACTIVE, device_class="occupancy"))
+        e.append(self.binary_sensor("anyone_present", "Someone is at the PC", Pc.ANYONE_PRESENT, device_class="presence", icon="mdi:account-eye"))
+        e.append(s("mac_address", "MAC address", Pc.MAC, icon="mdi:ethernet", diagnostic=True, attributes_key=Pc.INTERFACES))
+        e.append(s("ip_address", "IP address", Pc.IP, icon="mdi:ip-network", diagnostic=True))
+        e.append(s("agent_status", "Service", Pc.SERVICE_STATUS, icon="mdi:cog", diagnostic=True, attributes_key=Pc.SERVICE_INFO))
         # health of the service itself: a step of the main loop keeps failing, or a part of it could not start
-        e.append(self.binary_sensor("degraded", "Service problem", "degraded", device_class="problem", diagnostic=True))
-        e.append(s("tick_failures", "Service errors", "tick_failures", icon="mdi:alert-circle-outline",
-                   state_class="total_increasing", diagnostic=True, enabled=False, attributes_key="health"))
-        e.append(s("last_good_tick", "Last complete check", "last_good_tick", device_class="timestamp", diagnostic=True, enabled=False))
+        e.append(self.binary_sensor("degraded", "Service problem", Pc.DEGRADED, device_class="problem", diagnostic=True))
+        # what config.yaml was warned about when it was read: a misspelt setting, a limit written as "off" ...
+        e.append(s("config_warnings", "Configuration warnings", Pc.CONFIG_WARNINGS, icon="mdi:file-alert-outline",
+                   state_class="measurement", diagnostic=True, attributes_key=Pc.CONFIG_WARNING_DETAILS))
+        e.append(s("tick_failures", "Service errors", Pc.TICK_FAILURES, icon="mdi:alert-circle-outline",
+                   state_class="total_increasing", diagnostic=True, enabled=False, attributes_key=Pc.HEALTH))
+        e.append(s("last_good_tick", "Last complete check", Pc.LAST_GOOD_TICK, device_class="timestamp", diagnostic=True, enabled=False))
         if self.cfg.telemetry.top_processes > 0:
-            e.append(s("top_process", "Top process (CPU)", "top_process", icon="mdi:chart-timeline-variant", attributes_key="top_processes"))
-            e.append(s("top_process_memory", "Top process (memory)", "top_memory_process", icon="mdi:memory", attributes_key="top_memory_processes", enabled=False))
+            e.append(s("top_process", "Top process (CPU)", Pc.TOP_PROCESS, icon="mdi:chart-timeline-variant", attributes_key=Pc.TOP_PROCESSES))
+            e.append(s("top_process_memory", "Top process (memory)", Pc.TOP_MEMORY_PROCESS, icon="mdi:memory", attributes_key=Pc.TOP_MEMORY_PROCESSES, enabled=False))
         if self.cfg.telemetry.usb_devices:
-            e.append(s("usb_devices", "USB devices", "usb_devices", icon="mdi:usb", state_class="measurement", attributes_key="usb_device_list"))
-            e.append(s("removable_drives", "Removable drives", "removable_drives", icon="mdi:usb-flash-drive", state_class="measurement", attributes_key="removable_drive_list", enabled=False))
+            e.append(s("usb_devices", "USB devices", Pc.USB_DEVICES, icon="mdi:usb", state_class="measurement", attributes_key=Pc.USB_DEVICE_LIST))
+            e.append(s("removable_drives", "Removable drives", Pc.REMOVABLE_DRIVES, icon="mdi:usb-flash-drive", state_class="measurement", attributes_key=Pc.REMOVABLE_DRIVE_LIST, enabled=False))
         if self.cfg.telemetry.printers:
-            e.append(s("printer_status", "Printer", "printer_status", icon="mdi:printer", attributes_key="printers"))
-            e.append(s("print_jobs", "Print jobs", "print_jobs", icon="mdi:printer-pos", state_class="measurement", enabled=False))
+            e.append(s("printer_status", "Printer", Pc.PRINTER_STATUS, icon="mdi:printer", attributes_key=Pc.PRINTERS))
+            e.append(s("print_jobs", "Print jobs", Pc.PRINT_JOBS, icon="mdi:printer-pos", state_class="measurement", enabled=False))
         if self.cfg.windows_update.enabled:
-            e.append(s("pending_updates", "Windows updates pending", "pending_updates", icon="mdi:microsoft-windows", state_class="measurement", attributes_key="update_details"))
-            e.append(self.binary_sensor("reboot_pending", "Reboot pending", "reboot_pending", device_class="problem", icon="mdi:restart-alert"))
-            e.append(s("last_update_check", "Last update check", "last_update_check", device_class="timestamp", diagnostic=True, enabled=False))
+            e.append(s("pending_updates", "Windows updates pending", Pc.PENDING_UPDATES, icon="mdi:microsoft-windows", state_class="measurement", attributes_key=Pc.UPDATE_DETAILS))
+            e.append(self.binary_sensor("reboot_pending", "Reboot pending", Pc.REBOOT_PENDING, device_class="problem", icon="mdi:restart-alert"))
+            e.append(s("last_update_check", "Last update check", Pc.LAST_UPDATE_CHECK, device_class="timestamp", diagnostic=True, enabled=False))
             e.append(self.button("check_updates", "Check for updates", icon="mdi:update", config=True))
             if self.cfg.windows_update.allow_install:
                 e.append(self.button("install_updates", "Install updates", icon="mdi:download", config=True))
         if self.cfg.updates.enabled:
             can_install = bool(snapshot.get("pcmole_update_info", {}).get("can_install"))
-            e.append(self.update("pcmole_update", "PC Mole update", installed_key="pcmole_installed_version",
-                                 latest_key="pcmole_latest_version", in_progress_key="pcmole_update_in_progress",
-                                 url_key="pcmole_update_release_url", summary_key="pcmole_update_summary",
+            e.append(self.update("pcmole_update", "PC Mole update", installed_key=Pc.PCMOLE_INSTALLED_VERSION,
+                                 latest_key=Pc.PCMOLE_LATEST_VERSION, in_progress_key=Pc.PCMOLE_UPDATE_IN_PROGRESS,
+                                 url_key=Pc.PCMOLE_UPDATE_RELEASE_URL, summary_key=Pc.PCMOLE_UPDATE_SUMMARY,
                                  install_command="pcmole_update_install" if can_install else None, title="PC Mole",
-                                 attributes_key="pcmole_update_info", notes_key="pcmole_update_release_notes",
-                                 percentage_key="pcmole_update_percentage"))
+                                 attributes_key=Pc.PCMOLE_UPDATE_INFO, notes_key=Pc.PCMOLE_UPDATE_RELEASE_NOTES,
+                                 percentage_key=Pc.PCMOLE_UPDATE_PERCENTAGE))
             e.append(self.button("pcmole_update_check", "Check for PC Mole update", icon="mdi:update", config=True))
         workplace = self.cfg.workplace_mode
-        e.append(s("mode", "Mode", "mode", device_class="enum", options=list(MODE_OPTIONS),
+        e.append(s("mode", "Mode", Pc.MODE, device_class="enum", options=list(MODE_OPTIONS),
                    icon="mdi:briefcase-account" if workplace else "mdi:human-male-child", diagnostic=True))
         # switching it changes mode: in config.yaml (admin token); disabled in Home Assistant until enabled,
         # since workplace mode switches all parental control off
         # a child (or an employee) who is an administrator can stop PC Mole: the accounts in attributes
-        e.append(self.binary_sensor("admin_account", "Monitored account is an administrator", "admin_account",
+        e.append(self.binary_sensor("admin_account", "Monitored account is an administrator", Pc.ADMIN_ACCOUNT,
                                     device_class="problem", icon="mdi:shield-alert",
-                                    attributes_key="admin_account_details"))
-        e.append(self.select("pcmole_mode", "PC Mole mode", "mode", list(MODE_OPTIONS),
+                                    attributes_key=Pc.ADMIN_ACCOUNT_DETAILS))
+        e.append(self.select("pcmole_mode", "PC Mole mode", Pc.MODE, list(MODE_OPTIONS),
                              icon="mdi:briefcase-account" if workplace else "mdi:human-male-child", enabled=False))
         if workplace:
             # what counts as work and when activity is recorded; changing them needs the admin token
-            e.append(s("work_definition", "Work programs and websites", "workplace_work_count", icon="mdi:briefcase-check",
-                       attributes_key="workplace_details"))
-            e.append(self.text("workplace_hours", "Work hours", icon="mdi:briefcase-clock", key="workplace_hours", config=True))
+            e.append(s("work_definition", "Work programs and websites", Pc.WORKPLACE_WORK_COUNT, icon="mdi:briefcase-check",
+                       attributes_key=Pc.WORKPLACE_DETAILS))
+            e.append(self.text("workplace_hours", "Work hours", icon="mdi:briefcase-clock", key=Pc.WORKPLACE_HOURS, config=True))
             e.append(self.text("workplace_add_work", "Add work program or website", icon="mdi:briefcase-plus", config=True))
             e.append(self.text("workplace_remove_work", "Remove work program or website", icon="mdi:briefcase-minus",
                                config=True))
@@ -395,14 +406,14 @@ class EntityFactory:
         if not workplace:   # parental control only: nothing in workplace mode is limited or PIN-gated
             if self.cfg.time_limits.pin_enabled:
                 e.append(self.text("parent_pin", "Parent PIN", icon="mdi:form-textbox-password", password=True,
-                                   key="parent_pin_state", config=True))
-                e.append(self.binary_sensor("parent_unlocked", "Parent PIN unlocked", "parent_unlocked", device_class="lock", icon="mdi:shield-key"))
-            e.append(self.switch("parent_present", "Parent at home", "parent_present", icon="mdi:home-account"))
+                                   key=Pc.PARENT_PIN_STATE, config=True))
+                e.append(self.binary_sensor("parent_unlocked", "Parent PIN unlocked", Pc.PARENT_UNLOCKED, device_class="lock", icon="mdi:shield-key"))
+            e.append(self.switch("parent_present", "Parent at home", Pc.PARENT_PRESENT, icon="mdi:home-account"))
         e.append(self.button("reload_config", "Reload configuration", icon="mdi:reload", config=True))
         # a test tool (tools/usersim): disabled in Home Assistant until somebody enables it; switching it
         # on needs the admin token, and it switches itself off again (usersim_relay.DEFAULT_HOURS)
-        e.append(self.switch("usersim_relay", "User simulator relay", "usersim_relay", icon="mdi:remote-desktop",
-                             attributes_key="usersim_relay_details", enabled=False))
+        e.append(self.switch("usersim_relay", "User simulator relay", Pc.USERSIM_RELAY, icon="mdi:remote-desktop",
+                             attributes_key=Pc.USERSIM_RELAY_DETAILS, enabled=False))
         for app in self.cfg.apps:
             if app.launch:
                 e.append(self.button(f"launch_{app.slug}", f"Launch {app.name}", icon=app.icon))
@@ -421,7 +432,7 @@ class EntityFactory:
         e.append(self.button("lock_all", "Lock all sessions", icon="mdi:lock"))
         e.append(self.button("cancel_shutdown", "Cancel shutdown", icon="mdi:power-off", config=True))
         if not workplace:
-            e.append(self.switch("time_limits_enabled", "Time limits", "time_limits_enabled", icon="mdi:timer-lock"))
+            e.append(self.switch("time_limits_enabled", "Time limits", Pc.TIME_LIMITS_ENABLED, icon="mdi:timer-lock"))
         e.append(self.text("broadcast_message", "Message to everyone", icon="mdi:message-alert"))
         for cmd in self.cfg.commands:
             e.append(self.button(f"cmd_{cmd.slug}", cmd.name, icon=cmd.icon))
@@ -439,86 +450,89 @@ class EntityFactory:
         def s(oid, name, key, **kw):
             return self.sensor(pre + oid, f"{label} {name}", key, **kw)
 
-        e.append(s("status", "status", "status", device_class="enum", options=USER_STATUS_OPTIONS, icon="mdi:account", attributes_key="sessions"))
-        e.append(s("recent_usage", f"usage in the last {self.cfg.activity.report_hours} h", "usage_recent.total_minutes", unit="min",
-                   device_class="duration", icon="mdi:chart-timeline", attributes_key="usage_recent", precision=0))
-        e.append(s("idle_today", "idle time today", "idle_minutes_today", unit="min", device_class="duration",
+        e.append(s("status", "status", User.STATUS, device_class="enum", options=USER_STATUS_OPTIONS, icon="mdi:account", attributes_key=User.SESSIONS))
+        e.append(s("recent_usage", f"usage in the last {self.cfg.activity.report_hours} h", nested(User.USAGE_RECENT, "total_minutes"), unit="min",
+                   device_class="duration", icon="mdi:chart-timeline", attributes_key=User.USAGE_RECENT, precision=0))
+        e.append(s("idle_today", "idle time today", User.IDLE_MINUTES_TODAY, unit="min", device_class="duration",
                    state_class="total_increasing", icon="mdi:sleep", precision=0))
-        e.append(s("away_today", "away time today", "away_minutes_today", unit="min", device_class="duration",
+        e.append(s("away_today", "away time today", User.AWAY_MINUTES_TODAY, unit="min", device_class="duration",
                    state_class="total_increasing", icon="mdi:account-off", precision=0))
-        e.append(s("presence", "presence", "presence", device_class="enum", options=PRESENCE_OPTIONS, icon="mdi:account-eye", attributes_key="presence_details"))
-        e.append(self.binary_sensor(pre + "logged_in", f"{label} logged in", "logged_in", device_class="presence"))
-        e.append(s("activity", "activity", "activity", icon="mdi:controller", attributes_key="activity_details"))
-        e.append(s("current_app", "current app", "app", icon="mdi:application"))
-        e.append(s("current_website", "current website", "domain", icon="mdi:web"))
+        e.append(s("presence", "presence", User.PRESENCE, device_class="enum", options=PRESENCE_OPTIONS, icon="mdi:account-eye", attributes_key=User.PRESENCE_DETAILS))
+        e.append(self.binary_sensor(pre + "logged_in", f"{label} logged in", User.LOGGED_IN, device_class="presence"))
+        e.append(s("activity", "activity", User.ACTIVITY, icon="mdi:controller", attributes_key=User.ACTIVITY_DETAILS))
+        e.append(s("current_app", "current app", User.APP, icon="mdi:application"))
+        e.append(s("current_website", "current website", User.DOMAIN, icon="mdi:web"))
         if self.cfg.workplace_mode:
             # work time and the rest (workplace mode never has what is playing: its title is not kept)
-            e.append(s("work_today", "work time today", "work_minutes", unit="min", device_class="duration",
-                       state_class="total_increasing", icon="mdi:briefcase-clock", precision=0, attributes_key="work_details"))
-            e.append(s("other_today", "non-work time today", "other_minutes", unit="min", device_class="duration",
-                       state_class="total_increasing", icon="mdi:briefcase-off", precision=0, attributes_key="other_details"))
+            e.append(s("work_today", "work time today", User.WORK_MINUTES, unit="min", device_class="duration",
+                       state_class="total_increasing", icon="mdi:briefcase-clock", precision=0, attributes_key=User.WORK_DETAILS))
+            e.append(s("other_today", "non-work time today", User.OTHER_MINUTES, unit="min", device_class="duration",
+                       state_class="total_increasing", icon="mdi:briefcase-off", precision=0, attributes_key=User.OTHER_DETAILS))
         elif self.cfg.activity.now_playing:
-            e.append(s("now_playing", "now playing", "now_playing", icon="mdi:music-note", attributes_key="media"))
-        e.append(s("time_used_today", "time used today", "used_minutes", unit="min", device_class="duration", state_class="total_increasing", icon="mdi:timer-sand", precision=0, attributes_key="history"))
-        e.append(s("gaming_today", "gaming today", "gaming_minutes", unit="min", device_class="duration", state_class="total_increasing", icon="mdi:gamepad-variant", precision=0, attributes_key="top_games"))
-        e.append(s("browsing_today", "browsing today", "browsing_minutes", unit="min", device_class="duration", state_class="total_increasing", icon="mdi:web", precision=0, attributes_key="top_sites"))
-        e.append(s("top_apps", "top apps today", "top_app", icon="mdi:apps", attributes_key="top_apps", enabled=False))
-        e.append(s("time_used_this_week", "time used this week", "weekly_used_minutes", unit="min", device_class="duration", state_class="total_increasing", icon="mdi:calendar-clock", precision=0, attributes_key="weekly_details", enabled=managed))
+            e.append(s("now_playing", "now playing", User.NOW_PLAYING, icon="mdi:music-note", attributes_key=User.MEDIA))
+        e.append(s("time_used_today", "time used today", User.USED_MINUTES, unit="min", device_class="duration", state_class="total_increasing", icon="mdi:timer-sand", precision=0, attributes_key=User.HISTORY))
+        e.append(s("gaming_today", "gaming today", User.GAMING_MINUTES, unit="min", device_class="duration", state_class="total_increasing", icon="mdi:gamepad-variant", precision=0, attributes_key=User.TOP_GAMES))
+        e.append(s("browsing_today", "browsing today", User.BROWSING_MINUTES, unit="min", device_class="duration", state_class="total_increasing", icon="mdi:web", precision=0, attributes_key=User.TOP_SITES))
+        e.append(s("top_apps", "top apps today", User.TOP_APP, icon="mdi:apps", attributes_key=User.TOP_APPS, enabled=False))
+        e.append(s("time_used_this_week", "time used this week", User.WEEKLY_USED_MINUTES, unit="min", device_class="duration", state_class="total_increasing", icon="mdi:calendar-clock", precision=0,
+                   # (the week's limit and what is left of it: only a limited user's state has them)
+                   attributes_key=User.WEEKLY_DETAILS if managed else None, enabled=managed))
         if self.cfg.agent.volume_control and self.cfg.agent.enabled:
-            e.append(self.number(pre + "volume", f"{label} volume", "volume", minimum=0, maximum=100, step=1, unit="%", icon="mdi:volume-high", mode="slider", config=False))
-            e.append(self.switch(pre + "muted", f"{label} muted", "muted", icon="mdi:volume-mute", config=False))
+            e.append(self.number(pre + "volume", f"{label} volume", User.VOLUME, minimum=0, maximum=100, step=1, unit="%", icon="mdi:volume-high", mode="slider", config=False))
+            e.append(self.switch(pre + "muted", f"{label} muted", User.MUTED, icon="mdi:volume-mute", config=False))
         if self.cfg.agent.display_control and self.cfg.agent.enabled:
-            e.append(self.switch(pre + "display", f"{label} display", "display_on", icon="mdi:monitor", config=False))
+            e.append(self.switch(pre + "display", f"{label} display", User.DISPLAY_ON, icon="mdi:monitor", config=False))
         if managed and policy is not None:
-            e.append(s("time_remaining", "time remaining", "remaining_minutes", unit="min", device_class="duration", state_class="measurement", icon="mdi:timer-outline", precision=0, attributes_key="limit_details"))
-            e.append(s("daily_limit", "daily limit", "limit_minutes", unit="min", device_class="duration", icon="mdi:timer-cog", precision=0))
-            e.append(s("weekly_remaining", "weekly time remaining", "weekly_remaining_minutes", unit="min", device_class="duration", state_class="measurement", icon="mdi:calendar-clock", precision=0, enabled=policy.weekly_limit_minutes is not None))
-            e.append(s("rollover", "rolled-over minutes", "rollover_minutes", unit="min", device_class="duration", icon="mdi:timer-refresh-outline", precision=0, enabled=policy.rollover_max_minutes > 0))
-            e.append(s("earned_today", "earned today", "earned_minutes", unit="min", device_class="duration", state_class="total_increasing", icon="mdi:star-circle", precision=0, enabled=bool(policy.rewards)))
+            e.append(s("time_remaining", "time remaining", User.REMAINING_MINUTES, unit="min", device_class="duration", state_class="measurement", icon="mdi:timer-outline", precision=0, attributes_key=User.LIMIT_DETAILS))
+            e.append(s("daily_limit", "daily limit", User.LIMIT_MINUTES, unit="min", device_class="duration", icon="mdi:timer-cog", precision=0))
+            e.append(s("weekly_remaining", "weekly time remaining", User.WEEKLY_REMAINING_MINUTES, unit="min", device_class="duration", state_class="measurement", icon="mdi:calendar-clock", precision=0, enabled=policy.weekly_limit_minutes is not None))
+            e.append(s("rollover", "rolled-over minutes", User.ROLLOVER_MINUTES, unit="min", device_class="duration", icon="mdi:timer-refresh-outline", precision=0, enabled=policy.rollover_max_minutes > 0))
+            e.append(s("earned_today", "earned today", User.EARNED_MINUTES, unit="min", device_class="duration", state_class="total_increasing", icon="mdi:star-circle", precision=0, enabled=bool(policy.rewards)))
             # no device class: "lock" would show a blocked login as "Unlocked"
-            e.append(self.binary_sensor(pre + "login_blocked", f"{label} login blocked", "login_blocked", icon="mdi:account-lock"))
-            e.append(self.binary_sensor(pre + "in_allowed_hours", f"{label} within allowed hours", "in_allowed_hours", icon="mdi:clock-check"))
-            e.append(self.number(pre + "limit_today", f"{label} limit today", "limit_today", icon="mdi:timer-edit"))
-            e.append(self.number(pre + "weekday_limit", f"{label} weekday limit", "weekday_limit", icon="mdi:calendar-week"))
-            e.append(self.number(pre + "weekend_limit", f"{label} weekend limit", "weekend_limit", icon="mdi:calendar-weekend"))
-            e.append(self.number(pre + "weekly_limit", f"{label} weekly limit", "weekly_limit", maximum=10080, step=15, icon="mdi:calendar-clock"))
-            e.append(self.number(pre + "bonus_today", f"{label} bonus today", "bonus_local_minutes", minimum=-480, maximum=480, icon="mdi:timer-plus", config=False))
-            e.append(self.number(pre + "add_minutes", f"{label} add minutes", "add_minutes", minimum=0, maximum=480, icon="mdi:timer-plus-outline", config=False))
+            e.append(self.binary_sensor(pre + "login_blocked", f"{label} login blocked", User.LOGIN_BLOCKED, icon="mdi:account-lock"))
+            e.append(self.binary_sensor(pre + "in_allowed_hours", f"{label} within allowed hours", User.IN_ALLOWED_HOURS, icon="mdi:clock-check"))
+            e.append(self.number(pre + "limit_today", f"{label} limit today", User.LIMIT_TODAY, icon="mdi:timer-edit"))
+            e.append(self.number(pre + "weekday_limit", f"{label} weekday limit", User.WEEKDAY_LIMIT, icon="mdi:calendar-week"))
+            e.append(self.number(pre + "weekend_limit", f"{label} weekend limit", User.WEEKEND_LIMIT, icon="mdi:calendar-weekend"))
+            e.append(self.number(pre + "weekly_limit", f"{label} weekly limit", User.WEEKLY_LIMIT, maximum=10080, step=15, icon="mdi:calendar-clock"))
+            e.append(self.number(pre + "bonus_today", f"{label} bonus today", User.BONUS_LOCAL_MINUTES, minimum=-480, maximum=480, icon="mdi:timer-plus", config=False))
+            e.append(self.number(pre + "add_minutes", f"{label} add minutes", User.ADD_MINUTES, minimum=0, maximum=480, icon="mdi:timer-plus-outline", config=False))
             e.append(self.button(pre + "add_15", f"{label} +15 min", icon="mdi:timer-plus"))
             e.append(self.button(pre + "add_30", f"{label} +30 min", icon="mdi:timer-plus"))
             for reward in policy.rewards:
                 e.append(self.button(pre + "reward_" + reward.slug, f"{label} reward: {reward.name} (+{reward.minutes} min)", icon=reward.icon))
-            e.append(self.switch(pre + "limit_enabled", f"{label} limit enabled", "limit_enabled", icon="mdi:timer-lock"))
-            e.append(self.switch(pre + "blocked", f"{label} access paused", "blocked", icon="mdi:account-cancel", config=False))
+            e.append(self.switch(pre + "limit_enabled", f"{label} limit enabled", User.LIMIT_ENABLED, icon="mdi:timer-lock"))
+            e.append(self.switch(pre + "blocked", f"{label} access paused", User.BLOCKED, icon="mdi:account-cancel", config=False,
+                                 attributes_key=User.PAUSE_DETAILS))
             # bedtime -----------------------------------------------------------
             if policy.has_bedtime:
-                e.append(s("bedtime", "bedtime tonight", "bedtime", icon="mdi:bed-clock", attributes_key="bedtime_details"))
-                e.append(self.binary_sensor(pre + "past_bedtime", f"{label} past bedtime", "past_bedtime", icon="mdi:sleep"))
-                e.append(self.number(pre + "bedtime_extension", f"{label} bedtime extension", "bedtime_extension_local_minutes", maximum=1440, step=15, icon="mdi:bed-clock", config=False))
+                e.append(s("bedtime", "bedtime tonight", User.BEDTIME, icon="mdi:bed-clock", attributes_key=User.BEDTIME_DETAILS))
+                e.append(self.binary_sensor(pre + "past_bedtime", f"{label} past bedtime", User.PAST_BEDTIME, icon="mdi:sleep"))
+                e.append(self.number(pre + "bedtime_extension", f"{label} bedtime extension", User.BEDTIME_EXTENSION_LOCAL_MINUTES, maximum=1440, step=15, icon="mdi:bed-clock", config=False))
                 e.append(self.button(pre + "extend_bedtime_30", f"{label} bedtime +30 min", icon="mdi:bed-clock"))
             # focus mode ----------------------------------------------------------------
-            e.append(self.switch(pre + "focus_mode", f"{label} focus mode", "focus_active", icon="mdi:book-open-page-variant", config=False))
-            e.append(self.number(pre + "focus_minutes", f"{label} focus duration", "focus_minutes", minimum=5, maximum=480, step=5, icon="mdi:timer-cog-outline"))
-            e.append(s("focus_remaining", "focus time remaining", "focus_remaining_minutes", unit="min", device_class="duration", icon="mdi:book-clock", precision=0, attributes_key="focus_details"))
+            e.append(self.switch(pre + "focus_mode", f"{label} focus mode", User.FOCUS_ACTIVE, icon="mdi:book-open-page-variant", config=False))
+            e.append(self.number(pre + "focus_minutes", f"{label} focus duration", User.FOCUS_MINUTES, minimum=5, maximum=480, step=5, icon="mdi:timer-cog-outline"))
+            e.append(s("focus_remaining", "focus time remaining", User.FOCUS_REMAINING_MINUTES, unit="min", device_class="duration", icon="mdi:book-clock", precision=0, attributes_key=User.FOCUS_DETAILS))
             # breaks ------------------------------------------------------------------------
-            e.append(self.switch(pre + "breaks_enabled", f"{label} break reminders", "breaks_enabled", icon="mdi:eye-refresh"))
-            e.append(s("continuous_use", "continuous screen time", "continuous_minutes", unit="min", device_class="duration", state_class="measurement", icon="mdi:timer-play", precision=0, attributes_key="break_details"))
+            e.append(self.switch(pre + "breaks_enabled", f"{label} break reminders", User.BREAKS_ENABLED, icon="mdi:eye-refresh"))
+            e.append(s("continuous_use", "continuous screen time", User.CONTINUOUS_MINUTES, unit="min", device_class="duration", state_class="measurement", icon="mdi:timer-play", precision=0, attributes_key=User.BREAK_DETAILS))
             # per-app / per-site rules ---------------------------------------------------------
             # (the suffixes are AppRule.ENTITY_SUFFIXES: config.yaml refuses rules whose ids would collide)
             enabled_sfx, remaining_sfx, limit_sfx, weekly_remaining_sfx, weekly_limit_sfx = AppRule.ENTITY_SUFFIXES
             for rule in policy.rules:
                 rp = pre + "rule_" + rule.slug
-                e.append(self.sensor(rp, f"{label} {rule.name}", f"rules.{rule.slug}.state", device_class="enum",
-                                     options=RULE_STATE_OPTIONS, icon=rule.icon, attributes_key=f"rules.{rule.slug}"))
-                e.append(self.switch(rp + enabled_sfx, f"{label} {rule.name} rule", f"rules.{rule.slug}.enabled", icon=rule.icon))
+                e.append(self.sensor(rp, f"{label} {rule.name}", rule_key(rule.slug, Rule.STATE), device_class="enum",
+                                     options=RULE_STATE_OPTIONS, icon=rule.icon, attributes_key=rule_key(rule.slug)))
+                e.append(self.switch(rp + enabled_sfx, f"{label} {rule.name} rule", rule_key(rule.slug, Rule.ENABLED), icon=rule.icon))
                 if rule.has_limit:
-                    e.append(self.sensor(rp + remaining_sfx, f"{label} {rule.name} remaining", f"rules.{rule.slug}.remaining_minutes",
+                    e.append(self.sensor(rp + remaining_sfx, f"{label} {rule.name} remaining", rule_key(rule.slug, Rule.REMAINING_MINUTES),
                                          unit="min", device_class="duration", state_class="measurement", icon=rule.icon, precision=0))
-                    e.append(self.number(rp + limit_sfx, f"{label} {rule.name} limit today", f"rules.{rule.slug}.limit_minutes", icon=rule.icon))
+                    e.append(self.number(rp + limit_sfx, f"{label} {rule.name} limit today", rule_key(rule.slug, Rule.LIMIT_MINUTES), icon=rule.icon))
                 if rule.has_weekly_limit:
-                    e.append(self.sensor(rp + weekly_remaining_sfx, f"{label} {rule.name} remaining this week", f"rules.{rule.slug}.weekly_remaining_minutes",
+                    e.append(self.sensor(rp + weekly_remaining_sfx, f"{label} {rule.name} remaining this week", rule_key(rule.slug, Rule.WEEKLY_REMAINING_MINUTES),
                                          unit="min", device_class="duration", state_class="measurement", icon="mdi:calendar-clock", precision=0))
-                    e.append(self.number(rp + weekly_limit_sfx, f"{label} {rule.name} weekly limit", f"rules.{rule.slug}.weekly_limit",
+                    e.append(self.number(rp + weekly_limit_sfx, f"{label} {rule.name} weekly limit", rule_key(rule.slug, Rule.WEEKLY_LIMIT),
                                          maximum=10080, step=15, icon="mdi:calendar-clock"))
         if self._screenshot_allowed(user, managed):
             e.append(self.button(pre + "screenshot", f"{label} take screenshot", icon="mdi:monitor-screenshot", config=True))
@@ -527,30 +541,30 @@ class EntityFactory:
         e.append(self.button(pre + "lock", f"{label} lock", icon="mdi:lock"))
         e.append(self.text(pre + "message", f"{label} message", icon="mdi:message-text"))
         if managed:
-            e.append(s("blocked_items", "blocked apps and websites", "blocked_count", icon="mdi:cancel",
-                       state_class="measurement", attributes_key="blocked_details"))
+            e.append(s("blocked_items", "blocked apps and websites", User.BLOCKED_COUNT, icon="mdi:cancel",
+                       state_class="measurement", attributes_key=User.BLOCKED_DETAILS))
             e.append(self.text(pre + "block_item", f"{label} block app or website", icon="mdi:shield-plus", config=True))
             e.append(self.text(pre + "unblock_item", f"{label} unblock app or website", icon="mdi:shield-remove", config=True))
             # signs that somebody worked around PC Mole (agent killed or silent, forged reports, clock changes)
-            e.append(self.binary_sensor(pre + "tamper", f"{label} tampering suspected", "tamper",
+            e.append(self.binary_sensor(pre + "tamper", f"{label} tampering suspected", User.TAMPER,
                                         device_class="tamper", icon="mdi:shield-alert"))
-            e.append(s("tamper_reason", "tampering reason", "tamper_reason", device_class="enum", options=TAMPER_REASONS,
-                       icon="mdi:shield-alert-outline", attributes_key="tamper_details", diagnostic=True))
+            e.append(s("tamper_reason", "tampering reason", User.TAMPER_REASON, device_class="enum", options=TAMPER_REASONS,
+                       icon="mdi:shield-alert-outline", attributes_key=User.TAMPER_DETAILS, diagnostic=True))
             e.append(self.button(pre + "clear_tamper", f"{label} clear tampering warning", icon="mdi:shield-check", config=True))
             # "ask for more time": what the child asked for from the tray, and the parent's answer
             requests = self.cfg.time_limits.time_requests
             if requests.enabled and requests.options:
-                e.append(s("time_request", "time request", "time_request_minutes", unit="min", device_class="duration",
-                           icon="mdi:timer-alert-outline", precision=0, attributes_key="time_request"))
+                e.append(s("time_request", "time request", User.TIME_REQUEST_MINUTES, unit="min", device_class="duration",
+                           icon="mdi:timer-alert-outline", precision=0, attributes_key=User.TIME_REQUEST))
                 e.append(self.button(pre + "approve_time_request", f"{label} approve time request", icon="mdi:timer-check-outline"))
                 e.append(self.button(pre + "deny_time_request", f"{label} deny time request", icon="mdi:timer-cancel-outline"))
             # holiday / school-day profiles (only for a user that has any)
             names = sorted(profiles if profiles is not None else getattr(policy, "profiles", None) or [])
             if names:
-                e.append(self.select(pre + "profile", f"{label} profile", "profile", ["normal", *names],
+                e.append(self.select(pre + "profile", f"{label} profile", User.PROFILE, ["normal", *names],
                                      icon="mdi:calendar-star"))
-            e.append(s("time_last_week", "time last week", "last_week_minutes", unit="min", device_class="duration",
-                       icon="mdi:calendar-week", precision=0, attributes_key="weekly_summary"))
+            e.append(s("time_last_week", "time last week", User.LAST_WEEK_MINUTES, unit="min", device_class="duration",
+                       icon="mdi:calendar-week", precision=0, attributes_key=User.WEEKLY_SUMMARY))
         return _tag(e, source="user", user=user, user_name=label, managed=managed)
 
     def _screenshot_allowed(self, user: str, managed: bool) -> bool:

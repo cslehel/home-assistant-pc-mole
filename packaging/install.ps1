@@ -526,6 +526,18 @@ if ($api -and ($api.PSObject.Properties.Name -contains "enabled")) {
     if ($api.lan) {
         New-NetFirewallRule -DisplayName $ruleName -Direction Inbound -Protocol TCP -LocalPort ([int]$api.port) -Program $exe -Action Allow -Profile Private | Out-Null
         Write-Host "Firewall: allowed TCP $($api.port) for PC Mole (the local API) on private networks."
+        # The rule is for private networks only.  Windows sets a network it does not know to "Public":
+        # Home Assistant then cannot reach this PC, and nothing else says why.
+        $public = @(Get-NetConnectionProfile -ErrorAction SilentlyContinue | Where-Object { "$($_.NetworkCategory)" -eq "Public" })
+        if ($public.Count -gt 0) {
+            $names = ($public | ForEach-Object { $_.Name }) -join ", "
+            Write-Host "Note: Windows treats the network '$names' as Public, and the rule is for private networks only:" -ForegroundColor Yellow
+            Write-Host "      Home Assistant will not reach this PC over it. If it is your home network, make it private" -ForegroundColor Yellow
+            Write-Host "      (from an administrator PowerShell):" -ForegroundColor Yellow
+            foreach ($profile in $public) {
+                Write-Host "        Set-NetConnectionProfile -InterfaceIndex $($profile.InterfaceIndex) -NetworkCategory Private" -ForegroundColor Yellow
+            }
+        }
     }
 } else {
     Write-Host "Note: the API settings could not be read; the firewall rule was left as it is." -ForegroundColor Yellow

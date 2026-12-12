@@ -140,7 +140,10 @@ SERVICES: dict[str, tuple[dict, Builder, SupportsResponse]] = {
     "set_limit": ({**_USER, vol.Required("scope"): vol.In(["today", "weekday", "weekend", "weekly"]),
                    vol.Optional("minutes"): _LIMIT_MINUTES}, _set_limit, SupportsResponse.NONE),
     "clear_overrides": (dict(_USER), _cmd("clear_overrides"), SupportsResponse.NONE),
-    "block": (dict(_USER), _cmd("block"), SupportsResponse.NONE),
+    # with minutes or until the pause ends by itself (the PC refuses both at once)
+    "block": ({**_USER, vol.Optional("minutes"): vol.All(vol.Coerce(float), vol.Range(min=1, max=44640)),
+               vol.Optional("until"): vol.Any(cv.string, vol.Coerce(float))},
+              _cmd("block", minutes="minutes", until="until"), SupportsResponse.NONE),
     "unblock": (dict(_USER), _cmd("unblock"), SupportsResponse.NONE),
     "focus": ({**_USER, vol.Optional("minutes"): vol.All(vol.Coerce(int), vol.Range(min=1, max=1440)),
                vol.Optional("allow"): vol.All(cv.ensure_list, [cv.string])},

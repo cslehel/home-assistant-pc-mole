@@ -338,6 +338,12 @@ class Activity:
     # it is never taken for an allow-listed site, whatever ``domain`` guesses
     site_unknown: bool = False
     app_id: Optional[str] = None
+    # the window in front is a browser's - with or without a website in it (a new tab, the
+    # browser's settings): what a rule or focus mode closes there is the tab, not the program
+    browser: bool = False
+    # ``domain`` was taken from the window title because the address could not be read (yet):
+    # a page can put any name into its title, so focus mode does not take it for an allowed site
+    site_guessed: bool = False
 
     @property
     def is_active(self) -> bool:

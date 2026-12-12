@@ -127,7 +127,8 @@ def _agent(connected=True):
     agent.client = types.SimpleNamespace(connected=threading.Event(), send=None)
     agent.tray = types.SimpleNamespace(update=lambda state, tooltip=None, detail=None: agent.tray_states.append((state, detail)),
                                        can_notify=True, notify=lambda *a: agent.balloons.append(a) or True,
-                                       set_time_requests=agent.offers.append)
+                                       set_time_requests=agent.offers.append,
+                                       set_my_data=lambda offered: None, set_closed=lambda closed: None)
     agent.presence = types.SimpleNamespace(last_quns=None)
     agent.activity = types.SimpleNamespace(last_created=0.0)
     agent._tray_connected, agent._last_status, agent._status_text = False, None, "Connecting..."

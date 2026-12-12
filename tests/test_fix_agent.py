@@ -7,7 +7,6 @@ import threading
 import time
 import types
 
-import pytest
 
 from pcmole.config import TelemetryConfig, WindowsUpdateConfig
 
@@ -725,7 +724,8 @@ def _bare_agent():
     agent.offers, agent.balloons = [], []
     agent.tray = types.SimpleNamespace(update=lambda state, tooltip=None, detail=None: agent.tray_states.append((state, detail)),
                                        can_notify=True, notify=lambda *a: agent.balloons.append(a) or True,
-                                       set_time_requests=agent.offers.append)
+                                       set_time_requests=agent.offers.append,
+                                       set_my_data=lambda offered: None, set_closed=lambda closed: None)
     agent._request_guard = RequestGuard()
     agent.presence = types.SimpleNamespace(last_quns=None)
     agent.activity = types.SimpleNamespace(last_created=1700000000.5)

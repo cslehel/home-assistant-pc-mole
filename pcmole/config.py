@@ -8,6 +8,7 @@ import os
 import re
 import socket
 import sys
+import threading
 from dataclasses import MISSING, dataclass, field
 from typing import Any, Callable, Optional, TypeVar
 
@@ -34,6 +35,76 @@ _DAY_GROUPS = {
 
 class ConfigError(ValueError):
     pass
+
+
+# The settings config.yaml has at its top level, in a user's block (also time_limits.default_policy)
+# and in a rule - with the other spellings that are read.  A name that is none of them is ignored,
+# and says so in the log (_warn_unknown_keys): "daily_limit_minuts: 60" used to be no limit at all,
+# without a word.  (The other sections are checked against their dataclass, see _fill.)
+TOP_LEVEL_KEYS = frozenset({
+    "device", "telemetry", "hardware_sensors", "time_limits", "activity", "agent", "multiseat", "storage", "logging",
+    "power", "windows_update", "screenshots", "updates", "api", "fleet", "commands", "apps", "mode", "workplace",
+    "language", "messages"})
+USER_KEYS = frozenset({
+    "name", "display_name", "unlimited", "daily_limit_minutes", "daily_limit", "allowed_hours", "allowed_windows",
+    "warn_at_minutes", "action", "grace_seconds", "count_idle", "idle_threshold_minutes", "idle_threshold_seconds",
+    "count_away", "count_passive", "count_locked", "block_login", "weekly_limit_minutes", "weekly_limit",
+    "rollover_max_minutes", "rollover", "bedtime", "wake_time", "wake", "bedtime_parent_extension_minutes",
+    "rules", "focus", "breaks", "rewards", "profiles", "profile_schedule"})
+RULE_KEYS = frozenset({
+    "name", "apps", "app", "sites", "site", "domains", "categories", "category", "daily_limit_minutes", "daily_limit",
+    "weekly_limit_minutes", "weekly_limit", "allowed_hours", "blocked", "block", "warn_at_minutes", "action", "message",
+    "icon"})
+
+
+def _warn_unknown_keys(where: str, keys: Any, known: frozenset) -> None:
+    """Say which of ``keys`` are no settings (and which setting was probably meant)."""
+    names = sorted(known)
+    for key in keys:
+        if isinstance(key, str) and key in known:
+            continue
+        close = difflib.get_close_matches(str(key).lower(), names, n=1, cutoff=0.6)
+        log.warning("%s: %r is not a setting and is ignored%s", where, key,
+                    f" - did you mean {close[0]!r}?" if close else "")
+
+
+def _warn_unknown_rule_keys(raw: Any, where: str) -> None:
+    """``_warn_unknown_keys`` for rules as they are written: a list, or a mapping of name to rule."""
+    if isinstance(raw, dict):
+        items = [(name, rule) for name, rule in raw.items()]
+    elif isinstance(raw, (list, tuple)):
+        items = [(rule.get("name"), rule) for rule in raw if isinstance(rule, dict)]
+    else:
+        return
+    for name, rule in items:
+        if isinstance(rule, dict):
+            _warn_unknown_keys(f"{where}: rule {str(name)!r}", rule, RULE_KEYS)
+
+
+MAX_KEPT_WARNINGS = 50
+MAX_WARNING_LENGTH = 400
+MIN_NETWORK_TOKEN_LENGTH = 12   # an API token that can be tried from the network is at least this long
+
+
+class _WarningCollector(logging.Handler):
+    """Keeps what this module warns about while one configuration is read (on one thread): the
+    warnings of the last load are shown in Home Assistant and by ``check-config``, where the
+    person who made the mistake looks - the log is the last place they would."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self._thread = threading.get_ident()
+        self.texts: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        if record.thread != self._thread or len(self.texts) >= MAX_KEPT_WARNINGS:
+            return
+        try:
+            text = " ".join(record.getMessage().split())
+        except Exception:  # noqa: BLE001 - a message that cannot be formatted is no reason to fail a load
+            return
+        if text not in self.texts:
+            self.texts.append(text[:MAX_WARNING_LENGTH])
 
 
 # time_limits.pin_required_for: the kinds of action the parent PIN can guard (see pcmole/pin.py)
@@ -321,6 +392,93 @@ class RewardConfig:
         return slugify(self.name)
 
 
+@dataclass(frozen=True)
+class ProfileSpan:
+    """One entry of ``profile_schedule``: the days a profile is in force by itself.
+
+    ``dated``: a date or a range of dates (``start`` .. ``end``, both included; with
+    ``yearly`` the month and day only, every year, also across the new year); otherwise
+    the days of the week in ``weekdays``."""
+
+    profile: str
+    start: Optional[tuple] = None      # (year, month, day), or (month, day) when yearly
+    end: Optional[tuple] = None
+    yearly: bool = False
+    weekdays: frozenset = frozenset()
+
+    @property
+    def dated(self) -> bool:
+        return self.start is not None
+
+    def covers(self, day) -> bool:
+        start, end = self.start, self.end
+        if start is None or end is None:
+            return day.weekday() in self.weekdays
+        if not self.yearly:
+            return start <= (day.year, day.month, day.day) <= end
+        at = (day.month, day.day)
+        if start <= end:
+            return start <= at <= end
+        return at >= start or at <= end   # across the new year
+
+
+_SPAN_DATE = re.compile(r"^(?:(\d{4})-)?(\d{1,2})-(\d{1,2})$")
+
+
+def _span_date(text: str, where: str) -> tuple:
+    match = _SPAN_DATE.match(text.strip())
+    if not match:
+        raise ConfigError(f"{where}: {text!r} is not a date (2026-12-21, or 12-21 for every year)")
+    year, month, day = match.group(1), int(match.group(2)), int(match.group(3))
+    import datetime as _dt
+
+    try:
+        _dt.date(int(year) if year else 2024, month, day)   # (2024: 29 February exists)
+    except ValueError:
+        raise ConfigError(f"{where}: {text!r} is not a date") from None
+    return (int(year), month, day) if year else (month, day)
+
+
+def parse_profile_schedule(raw: Any, where: str) -> list[ProfileSpan]:
+    """``profile_schedule``: ``{profile: [days ...]}`` - each entry a date (``2026-12-24``), a
+    range of dates (``2026-12-21..2027-01-04``), the same without a year for every year
+    (``07-01..08-31``), or days of the week (``sat``, ``mon-fri``, ``weekend``)."""
+    if raw is None:
+        return []
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{where} must be a mapping of profile name to the days it applies on")
+    spans: list[ProfileSpan] = []
+    for name, entries in raw.items():
+        profile = str(name).strip().lower()
+        if not _PROFILE_NAME.match(profile) or profile == NORMAL_PROFILE:
+            raise ConfigError(f"{where}: {name!r} is not a profile's name")
+        if entries is None or isinstance(entries, (str, int)) or hasattr(entries, "isoformat"):
+            entries = [entries]
+        if not isinstance(entries, (list, tuple)):
+            raise ConfigError(f"{where}: {profile}: expected a list of dates and days")
+        for entry in entries:
+            if entry is None or isinstance(entry, (bool, dict, list)):
+                raise ConfigError(f"{where}: {profile}: {entry!r} is neither a date nor a day of the week")
+            text = entry.isoformat() if hasattr(entry, "isoformat") else str(entry).strip().lower()
+            there = f"{where}: {profile}"
+            if re.match(r"^\d", text):
+                first, _sep, last = text.replace(" to ", "..").partition("..")
+                start = _span_date(first, there)
+                end = _span_date(last, there) if last.strip() else start
+                if len(start) != len(end):
+                    raise ConfigError(f"{there}: {text!r}: give both dates with a year, or both without")
+                if len(start) == 3 and end < start:
+                    raise ConfigError(f"{there}: {text!r} ends before it begins")
+                spans.append(ProfileSpan(profile, start, end, yearly=len(start) == 2))
+            else:
+                try:
+                    days = frozenset(_day_indexes(text))
+                except ConfigError:
+                    raise ConfigError(f"{there}: {text!r} is neither a date nor a day of the week") from None
+                spans.append(ProfileSpan(profile, weekdays=days))
+    return spans
+
+
 @dataclass
 class UserPolicy:
     name: str
@@ -352,6 +510,8 @@ class UserPolicy:
     # profile name -> this policy with that profile's overrides applied (see PROFILE_KEYS);
     # which one is in force is a stored setting (TimeKeeper.set_profile)
     profiles: dict[str, "UserPolicy"] = field(default_factory=dict, compare=False, repr=False)
+    # the days a profile is switched to by itself (time_limits.profile_schedule, or the user's own)
+    profile_schedule: list = field(default_factory=list, compare=False, repr=False)
 
     @property
     def key(self) -> str:
@@ -395,6 +555,67 @@ class TimeRequestsConfig:
     max_per_day: int = 5
 
 
+@dataclass
+class OfflineCodesConfig:
+    """Codes for more time when Home Assistant cannot be reached: one secret per amount, kept
+    by a parent in any authenticator app (TOTP).  The code the app shows is typed into the
+    "My time" page on the PC; the service checks it without a network, and each works once."""
+
+    codes: dict[int, str] = field(default_factory=dict)   # minutes -> base32 secret (`pcmole offline-code` makes one)
+    valid_seconds: int = 120                              # a code is taken this long after the app showed it
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.codes)
+
+
+MAX_OFFLINE_CODES = 6
+
+
+def parse_offline_codes(raw: Any) -> OfflineCodesConfig:
+    """``time_limits.offline_codes``: ``{codes: {15: SECRET, 30: SECRET}, valid_seconds: 120}``
+    or just the mapping of minutes to secrets.  A secret is never repeated in an error."""
+    from .totp import decode_secret
+
+    where = "time_limits.offline_codes"
+    if raw is None or raw is False:
+        return OfflineCodesConfig()
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{where} must be a mapping of minutes to secrets")
+    valid = 120
+    codes_raw: Any = raw
+    if "codes" in raw or "valid_seconds" in raw:
+        _warn_unknown_keys(where, raw, frozenset({"codes", "valid_seconds"}))
+        codes_raw = raw.get("codes") or {}
+        valid = raw.get("valid_seconds", 120)
+    if isinstance(valid, bool) or not isinstance(valid, (int, float)) or not 30 <= valid <= 3600:
+        raise ConfigError(f"{where}.valid_seconds must be between 30 and 3600 (got {valid!r})")
+    if not isinstance(codes_raw, dict):
+        raise ConfigError(f"{where}.codes must be a mapping of minutes to secrets")
+    codes: dict[int, str] = {}
+    seen: set[bytes] = set()
+    for key, secret in codes_raw.items():
+        minutes = _parse_minutes(key) if not isinstance(key, bool) else None
+        if minutes is None or not 1 <= minutes <= 480:
+            raise ConfigError(f"{where}: {key!r} is not a number of minutes (1 to 480)")
+        if not isinstance(secret, str):
+            raise ConfigError(f"{where}: the secret for {minutes} minutes must be text (put it in quotes)")
+        try:
+            raw_secret = decode_secret(secret)
+        except ValueError as exc:
+            raise ConfigError(f"{where}: the secret for {minutes} minutes cannot be used: {exc}") from None
+        if raw_secret in seen:
+            raise ConfigError(f"{where}: two amounts share one secret - whoever knows the code for the smaller "
+                              "one could claim the larger; make one per amount (pcmole offline-code)")
+        if minutes in codes:
+            raise ConfigError(f"{where}: {minutes} minutes is there twice")
+        seen.add(raw_secret)
+        codes[minutes] = "".join(secret.split()).replace("-", "").upper().rstrip("=")
+    if len(codes) > MAX_OFFLINE_CODES:
+        raise ConfigError(f"{where}: at most {MAX_OFFLINE_CODES} amounts")
+    return OfflineCodesConfig(codes=dict(sorted(codes.items())), valid_seconds=int(valid))
+
+
 # what a profile (time_limits.profiles / a user's profiles) may override, and the other
 # spellings a user's policy accepts for the same thing
 PROFILE_KEYS = {
@@ -436,6 +657,17 @@ class TimeLimitsConfig:
     time_requests: TimeRequestsConfig = field(default_factory=TimeRequestsConfig)
     # profile name -> overrides (canonical PROFILE_KEYS), for every managed user
     profiles: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # the days a profile is in force by itself: {holiday: ["2026-12-21..2027-01-04", sat, sun]}
+    profile_schedule: list = field(default_factory=list)
+    # "My time": limited users open a page with their own figures from the tray - what is left
+    # today and this week, bedtime, their rules, why something was closed - and ask for more
+    # time there.  Served on 127.0.0.1 only, behind a link only the user's own session gets.
+    my_time: bool = True
+    my_time_port: int = 47393
+    offline_codes: OfflineCodesConfig = field(default_factory=OfflineCodesConfig)
+    # the main loop is ended (and started again by Windows) when one tick has not finished after
+    # this long - a call into Windows that never returns would otherwise stop all enforcement (0: never)
+    watchdog_seconds: float = 300.0
     breaks: dict[str, Any] = field(default_factory=dict)
     default_policy: dict[str, Any] = field(default_factory=dict)
     users: list[UserPolicy] = field(default_factory=list)
@@ -551,6 +783,11 @@ class AgentConfig:
     display_control: bool = True  # let HA turn a session's display off and on
     media_poll_seconds: float = 6.0
     watchdog_seconds: float = 90.0  # restart an agent that is alive but silent this long (0 disables)
+    # What happens to the seat of a limited user with rules, blocked items or focus mode whose
+    # agent has not reported for required_after_seconds: off (nothing: time limits go on, the
+    # rules have nothing to act on), lock or logoff.  The agent is what closes a blocked program.
+    required: str = "off"
+    required_after_seconds: float = 120.0
 
 
 @dataclass
@@ -611,6 +848,10 @@ def text_with_mode(text: str, mode: str) -> str:
     mode = str(mode or "").strip().lower()
     if mode not in MODES:
         raise ConfigError(f"mode must be {' or '.join(MODES)} (got {mode!r})")
+    if text.startswith("﻿"):
+        # a byte order mark (an editor that saves "UTF-8 with BOM", PowerShell's Set-Content): it stays
+        # where it is, at the very start - the line it stands before is a line like any other
+        return "﻿" + text_with_mode(text[1:], mode)
     try:
         before = yaml.safe_load(text) or {}
     except yaml.YAMLError as exc:
@@ -744,6 +985,8 @@ class StorageConfig:
     path: str = ""
     flush_seconds: float = 30.0
     retention_days: int = 90
+    backups: int = 3   # copies of the database kept next to it, one per day (0: none); the newest sound
+    #                    one takes the place of a database that is found corrupt
 
 
 @dataclass
@@ -799,9 +1042,16 @@ class Config:
     apps: list[AppLauncher] = field(default_factory=list)
     mode: str = "parental"               # parental | workplace (docs/WORKPLACE.md)
     workplace: WorkplaceConfig = field(default_factory=WorkplaceConfig)
+    # the language of what the person at the PC is shown (en, hu, de, fr, es), and single texts
+    # in a family's own words: name of the text -> text (pcmole/messages.py lists the names)
+    language: str = "en"
+    messages: dict[str, str] = field(default_factory=dict)
     # time_limits.users while the mode is workplace: kept (switching back needs them), never in force
     parental_users: list[UserPolicy] = field(default_factory=list)
     source_path: Optional[str] = None
+    # what was warned about while this configuration was read (a misspelt setting, a limit
+    # written as "off", a site that can never match ...): shown in Home Assistant and by check-config
+    warnings: list[str] = field(default_factory=list)
 
     @property
     def workplace_mode(self) -> bool:
@@ -857,24 +1107,41 @@ class Config:
 
         ``pin_text``: how ``time_limits.parent_pin`` was written in the file (``from_yaml``
         passes it)."""
+        collector = _WarningCollector()
+        level = log.level
+        log.addHandler(collector)
+        if not log.isEnabledFor(logging.WARNING):
+            log.setLevel(logging.WARNING)   # (a log that is set to errors only must not hide them from the collector)
         try:
-            return cls._from_dict(raw, pin_text)
+            cfg = cls._from_dict(raw, pin_text)
         except ConfigError:
             raise
         except (ValueError, TypeError, AttributeError, KeyError, OverflowError) as exc:
             raise ConfigError(f"invalid configuration: {exc}") from exc
+        finally:
+            log.removeHandler(collector)
+            log.setLevel(level)
+        cfg.warnings = list(collector.texts)
+        return cfg
 
     @classmethod
     def _from_dict(cls, raw: dict[str, Any], pin_text: Optional[str] = None) -> "Config":
         if raw is not None and not isinstance(raw, dict):
             raise ConfigError("top level must be a mapping")
         raw = dict(raw or {})
+        _warn_unknown_keys("config.yaml", raw, TOP_LEVEL_KEYS)
         cfg = cls()
         cfg.device = _fill(DeviceConfig, raw.get("device"))
         cfg.telemetry = _fill(TelemetryConfig, raw.get("telemetry"))
         cfg.hardware_sensors = _fill(HardwareSensorsConfig, raw.get("hardware_sensors"))
         cfg.activity = _fill(ActivityConfig, raw.get("activity"))
         cfg.agent = _fill(AgentConfig, raw.get("agent"))
+        required = cfg.agent.required
+        # (YAML reads an unquoted off / no as false, which arrives here as the text "False")
+        required_text = str(required).strip().lower()
+        cfg.agent.required = "off" if required_text in ("", "false", "no", "none", "off") else required_text
+        if cfg.agent.required not in ("off", "lock", "logoff"):
+            raise ConfigError(f"agent.required must be off, lock or logoff (got {required!r})")
         cfg.multiseat = _fill(MultiseatConfig, raw.get("multiseat"))
         cfg.multiseat.mode = str(cfg.multiseat.mode).strip().lower()
         cfg.multiseat.lock_fallback = str(cfg.multiseat.lock_fallback).strip().lower()
@@ -896,6 +1163,7 @@ class Config:
         if cfg.mode not in MODES:
             raise ConfigError(f"mode must be parental or workplace (got {raw.get('mode')!r})")
         cfg.workplace = parse_workplace(raw.get("workplace"))
+        cfg.language, cfg.messages = _parse_messages(raw.get("language"), raw.get("messages"))
 
         tl_raw = dict(raw.get("time_limits") or {})
         users_raw = tl_raw.pop("users", []) or []
@@ -905,13 +1173,20 @@ class Config:
         shared_breaks_raw = tl_raw.pop("breaks", None)
         time_requests_raw = tl_raw.pop("time_requests", None)
         profiles_raw = tl_raw.pop("profiles", None)
+        profile_schedule_raw = tl_raw.pop("profile_schedule", None)
+        offline_codes_raw = tl_raw.pop("offline_codes", None)
         cfg.time_limits = _fill(TimeLimitsConfig, tl_raw)
+        cfg.time_limits.offline_codes = parse_offline_codes(offline_codes_raw)
         cfg.time_limits.default_policy = default_policy
+        _warn_unknown_keys("time_limits.default_policy", default_policy, USER_KEYS - {"name"})
+        _warn_unknown_rule_keys(default_policy.get("rules"), "time_limits.default_policy")
+        _warn_unknown_rule_keys(shared_rules_raw, "time_limits.rules")
         cfg.time_limits.rules = parse_rules(shared_rules_raw, "time_limits.rules")
         cfg.time_limits.rewards = parse_rewards(shared_rewards_raw, "time_limits.rewards")
         cfg.time_limits.breaks = _breaks_dict(shared_breaks_raw)
         cfg.time_limits.time_requests = parse_time_requests(time_requests_raw)
         cfg.time_limits.profiles = parse_profiles(profiles_raw, "time_limits.profiles")
+        cfg.time_limits.profile_schedule = parse_profile_schedule(profile_schedule_raw, "time_limits.profile_schedule")
         _check_pin(cfg.time_limits, pin_text)
         cfg.time_limits.pin_required_for = _pin_kinds(cfg.time_limits.pin_required_for)
         try:
@@ -938,11 +1213,19 @@ class Config:
         inherited = dict(default_policy)
         if isinstance(users_raw, dict):  # allow {name: {...}} mapping form
             users_raw = [dict(v or {}, name=k) for k, v in users_raw.items()]
+        elif not isinstance(users_raw, (list, tuple)):
+            # "users: kevin" is text, and text is a sequence of letters: it used to become the
+            # users k, e, v, i and n
+            raise ConfigError(f"time_limits.users must be a list of users (got {users_raw!r}); "
+                              "write \"users:\" and one \"- name: ...\" line per user below it")
         seen: set[str] = set()
         slugs: dict[str, str] = {}
         for item in users_raw:
             if isinstance(item, str):
                 item = {"name": item}
+            if isinstance(item, dict):
+                _warn_unknown_keys(f"user {str(item.get('name'))!r}", item, USER_KEYS)
+                _warn_unknown_rule_keys(item.get("rules"), f"user {str(item.get('name'))!r}")
             policy = parse_user_policy(item, inherited, shared=cfg.time_limits)
             if policy.key in seen:
                 raise ConfigError(f"duplicate user {policy.name!r} in time_limits.users")
@@ -962,6 +1245,10 @@ class Config:
             cmds_raw = [dict(v if isinstance(v, dict) else {"command": v}, name=k) for k, v in cmds_raw.items()]
         for item in cmds_raw:
             cmd = _fill(CustomCommand, item, required=("name", "command"))
+            if not isinstance(cmd.command, str) or not cmd.command.strip():
+                # "command:" with nothing after it loaded, and the button then did nothing
+                raise ConfigError(f"command {cmd.name!r}: 'command' must be the command line to run "
+                                  f"(got {cmd.command!r})")
             if cmd.run_as not in ("system", "user"):
                 raise ConfigError(f"command {cmd.name!r}: run_as must be system or user")
             cfg.commands.append(cmd)
@@ -987,6 +1274,19 @@ class Config:
             except re.error as exc:
                 raise ConfigError(f"activity.game_title_patterns: {pattern!r} is not a valid "
                                   f"regular expression ({exc})") from None
+        # A pattern that is no regular expression must be refused here: the hardware sensors are
+        # set up when the service starts, and a start that fails there is a service that does not
+        # run at all (and a file that "loaded" was already kept as the last good one).
+        for key in ("include", "exclude"):
+            patterns = getattr(cfg.hardware_sensors, key)
+            for pattern in patterns:
+                try:
+                    if not isinstance(pattern, str):
+                        raise re.error("not text")
+                    re.compile(pattern, re.I)
+                except re.error as exc:
+                    raise ConfigError(f"hardware_sensors.{key}: {pattern!r} is not a valid "
+                                      f"regular expression ({exc})") from None
 
         if cfg.screenshots.format not in ("jpeg", "png"):
             raise ConfigError("screenshots.format must be jpeg or png")
@@ -1011,6 +1311,14 @@ class Config:
         if cfg.api.enabled and cfg.api.host not in ("127.0.0.1", "localhost", "::1"):
             if not cfg.api.token:
                 raise ConfigError("api.token is required when api.host is not loopback")
+            for name in ("token", "read_token", "admin_token"):
+                value = getattr(cfg.api, name)
+                if value and len(value) < MIN_NETWORK_TOKEN_LENGTH:
+                    # a four-letter token on the LAN is a real risk, throttling or not - and a long
+                    # one costs nobody anything (setup-api and api-token make 32 characters)
+                    raise ConfigError(f"api.{name} is too short ({len(value)} characters) for an API that can be reached "
+                                      f"from the network: at least {MIN_NETWORK_TOKEN_LENGTH} "
+                                      f"('pcmole api-token' prints a good one)")
             if len(cfg.api.token) < 16:
                 log.warning("api.token is short (%d characters) for an API that can be reached from the network; "
                             "use at least 16", len(cfg.api.token))
@@ -1034,16 +1342,53 @@ class Config:
             normalize_site(k) or str(k).lower().lstrip("*.").strip(): str(v).lower()
             for k, v in (cfg.activity.site_categories or {}).items()
         }
+        tl = cfg.time_limits
+        if not 1 <= tl.my_time_port <= 65535:
+            raise ConfigError(f"time_limits.my_time_port must be between 1 and 65535 (got {tl.my_time_port!r})")
+        if tl.my_time and tl.my_time_port in (cfg.api.port, cfg.agent.ipc_port):
+            raise ConfigError(f"time_limits.my_time_port ({tl.my_time_port}) must differ from api.port and agent.ipc_port")
+        if tl.offline_codes.enabled and not tl.my_time:
+            log.warning("time_limits.offline_codes: the codes are typed into the \"My time\" page, which is "
+                        "switched off (time_limits.my_time: false) - they cannot be used")
         _apply_mode(cfg)
         _warn_unmatchable_sites(cfg)
         return cfg
 
 
+def _parse_messages(language: Any, overrides: Any) -> tuple[str, dict[str, str]]:
+    """``language:`` and ``messages:``.  An unknown language is an error (it names the ones
+    there are); a text that cannot be used is left out with a warning - the built-in one applies."""
+    from .messages import check_overrides, languages
+
+    code = str(language or "en").strip().lower().replace("_", "-").split("-")[0]
+    if code not in languages():
+        raise ConfigError(f"language: {language!r} is not one of {', '.join(languages())}")
+    usable, problems = check_overrides(overrides)
+    for problem in problems:
+        log.warning("%s; the built-in text is used", problem)
+    return code, usable
+
+
 def _parse_warn(value: Any, default: list[int]) -> list[int]:
+    """``warn_at_minutes``: a number, a list of numbers, or text with numbers in it ("5,1")."""
     warn = default if value is None else value
-    if isinstance(warn, (int, float)):
+    if isinstance(warn, bool):
+        warn = [] if not warn else None
+    elif isinstance(warn, (int, float)):
         warn = [warn]
-    return sorted({int(w) for w in (warn or []) if int(w) > 0}, reverse=True)
+    elif isinstance(warn, str):
+        warn = [part for part in re.split(r"[,;\s]+", warn.strip()) if part]
+    try:
+        if not isinstance(warn, (list, tuple)):
+            raise ValueError
+        minutes = set()
+        for item in warn:
+            if isinstance(item, (bool, dict, list, tuple)):
+                raise ValueError
+            minutes.add(int(float(item)))
+    except (TypeError, ValueError, OverflowError):
+        raise ConfigError(f"warn_at_minutes: {value!r} is not a list of minutes (write e.g. [15, 5, 1])") from None
+    return sorted({m for m in minutes if m > 0}, reverse=True)
 
 
 def _parse_names(value: Any) -> list[str]:
@@ -1602,8 +1947,12 @@ def parse_user_policy(item: dict[str, Any], defaults: dict[str, Any], shared: Op
     merged.update(item)
     name = str(merged["name"]).strip()
     policy = UserPolicy(name=name)
-    policy.display_name = merged.get("display_name")
     where = f"user {name!r}"
+    display_name = merged.get("display_name")
+    if isinstance(display_name, (dict, list, tuple, set, bool)):
+        raise ConfigError(f"{where}: display_name must be text (got {display_name!r})")
+    # (a number - "display_name: 7" - is somebody's name all the same: it is shown as text)
+    policy.display_name = None if display_name is None else (str(display_name).strip() or None)
     policy.unlimited = _yes_no(merged.get("unlimited"), False, f"{where}: unlimited")
     limit_raw = merged.get("daily_limit_minutes", merged.get("daily_limit"))
     policy.daily_limits = by_day(limit_raw, _parse_minutes, None)
@@ -1673,6 +2022,17 @@ def parse_user_policy(item: dict[str, Any], defaults: dict[str, Any], shared: Op
                 raise ConfigError(f"profile {profile!r}: {exc}") from None
             except (ValueError, TypeError, OverflowError) as exc:
                 raise ConfigError(f"user {name!r}: profile {profile!r}: {exc}") from None
+        # the days a profile applies by itself: the user's own schedule, else the shared one
+        if merged.get("profile_schedule") is not None:
+            policy.profile_schedule = parse_profile_schedule(merged.get("profile_schedule"),
+                                                             f"user {name!r}: profile_schedule")
+        elif shared is not None:
+            policy.profile_schedule = [s for s in shared.profile_schedule if s.profile in policy.profiles]
+        for span in policy.profile_schedule:
+            if span.profile not in policy.profiles:
+                log.warning("user %r: profile_schedule names the profile %r, which the user does not have "
+                            "(known: %s); those days stay normal", name, span.profile,
+                            ", ".join(sorted(policy.profiles)) or "none")
     return policy
 
 
@@ -1696,6 +2056,11 @@ _RANGES = (
     ("agent", "watchdog_seconds", 0, None),
     ("screenshots", "keep", 1, None), ("screenshots", "quality", 1, 100), ("screenshots", "max_width", 160, 7680),
     ("activity", "report_hours", 1, 336), ("fleet", "peer_timeout_seconds", 1, None), ("updates", "check_interval_hours", 1, None), ("power", "shutdown_delay_seconds", 0, None),
+    ("power", "wol_port", 1, 65535),
+    ("telemetry", "devices_interval_seconds", 0, None), ("telemetry", "printers_interval_seconds", 0, None),
+    ("agent", "audio_poll_seconds", 0, None), ("agent", "media_poll_seconds", 0, None),
+    ("agent", "required_after_seconds", 30, 3600), ("storage", "backups", 0, 30),
+    ("time_limits", "watchdog_seconds", 0, 86400),
 )
 
 
@@ -1713,6 +2078,9 @@ def _check_ranges(cfg: "Config") -> None:
 MAX_TICK_SECONDS = 60.0     # a gap of 120 s between ticks is taken for sleep (timekeeper.MAX_TICK_GAP_SECONDS)
 MIN_RETENTION_DAYS = 8      # weekly budgets add up the week so far; shared budgets send 7 days of history
 MIN_SHARED_HISTORY_DAYS = 7
+MIN_SENSOR_INTERVAL_SECONDS = 1.0   # hardware sensors are read on a thread of their own, one read after the other
+MIN_RELAUNCH_BACKOFF_SECONDS = 1.0  # an agent that exits at once is not started again on every tick
+MIN_LOOP_WATCHDOG_SECONDS = 60.0    # the loop's watchdog must outlast the slowest step of a tick by far
 
 
 def _effective_values(cfg: "Config") -> None:
@@ -1730,6 +2098,36 @@ def _effective_values(cfg: "Config") -> None:
         log.warning("activity.history_days: %s is less than a shared weekly budget needs (the other PCs learn "
                     "this week's usage from the history); using %s", cfg.activity.history_days, MIN_SHARED_HISTORY_DAYS)
         cfg.activity.history_days = MIN_SHARED_HISTORY_DAYS
+    hw = cfg.hardware_sensors
+    if hw.interval_seconds < MIN_SENSOR_INTERVAL_SECONDS:
+        # 0 (or less) made the sensor thread read without a pause: a core kept busy for nothing
+        log.warning("hardware_sensors.interval_seconds: %s would read the sensors without a pause; using %s",
+                    hw.interval_seconds, MIN_SENSOR_INTERVAL_SECONDS)
+        hw.interval_seconds = MIN_SENSOR_INTERVAL_SECONDS
+    agent = cfg.agent
+    if agent.relaunch_backoff_seconds < MIN_RELAUNCH_BACKOFF_SECONDS:
+        # the wait doubles after every failed start: from 0 it stays 0, and a seat whose agent cannot
+        # start got a new process on every tick
+        log.warning("agent.relaunch_backoff_seconds: %s would start an agent that fails again on every tick; "
+                    "using %s", agent.relaunch_backoff_seconds, MIN_RELAUNCH_BACKOFF_SECONDS)
+        agent.relaunch_backoff_seconds = MIN_RELAUNCH_BACKOFF_SECONDS
+    if agent.relaunch_backoff_max_seconds < agent.relaunch_backoff_seconds:
+        agent.relaunch_backoff_max_seconds = agent.relaunch_backoff_seconds
+    if agent.required != "off":
+        if not agent.enabled:
+            log.warning("agent.required: %s has nothing to go by with agent.enabled: false; it is ignored", agent.required)
+        # a seat is only acted on when its agent had the time to be started again by the watchdog
+        least = max(agent.watchdog_seconds + 30.0, agent.heartbeat_seconds * 4)
+        if agent.required_after_seconds < least:
+            log.warning("agent.required_after_seconds: %s is less than an agent needs to be replaced "
+                        "(agent.watchdog_seconds is %s); using %s", agent.required_after_seconds,
+                        agent.watchdog_seconds, least)
+            agent.required_after_seconds = least
+    tl = cfg.time_limits
+    if 0 < tl.watchdog_seconds < MIN_LOOP_WATCHDOG_SECONDS:
+        log.warning("time_limits.watchdog_seconds: %s is shorter than a slow tick may take (an account change "
+                    "can take 20 s); using %s", tl.watchdog_seconds, MIN_LOOP_WATCHDOG_SECONDS)
+        tl.watchdog_seconds = MIN_LOOP_WATCHDOG_SECONDS
 
 
 def _warn_unmatchable_sites(cfg: "Config") -> None:
@@ -1789,6 +2187,9 @@ def _coerce(owner: str, name: str, default: Any, value: Any) -> Any:
             raise ConfigError(f"{where} must be a number (got {value!r})") from None
         if not math.isfinite(number):
             raise ConfigError(f"{where} must be a finite number (got {value!r})")
+        if isinstance(default, int) and number != int(number):
+            # "api.port: 47392.9" was cut to 47392 without a word
+            log.warning("%s must be a whole number: %r is read as %d", where, value, int(number))
         return int(number) if isinstance(default, int) else number
     if isinstance(default, str):
         if isinstance(value, (dict, list)):

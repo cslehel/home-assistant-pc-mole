@@ -345,6 +345,46 @@ def _quarantine(path: str, items: list[str]) -> Optional[str]:
     return target
 
 
+_SID_ADMINS_PLAIN = "S-1-5-32-544"
+_INHERITED_ACE = 0x10
+
+
+def already_secured(item: str) -> bool:
+    """Is ``item`` (inside the restricted data folder) already what :func:`secure_data_dir`
+    makes of it: owned by Administrators, with no permissions of its own - everything
+    inherited - and nobody but Administrators and LocalSystem in them?
+
+    Then the two ``icacls`` processes for it are not needed: with logs, screenshots and the
+    database that was a hundred processes at every start of the service.  False whenever it
+    cannot be told (no pywin32, the entry unreadable): the entry is then re-secured as before.
+    The names in the ACL are checked too, not only "inherited": a file that was moved in
+    keeps what it inherited where it came from."""
+    try:
+        import win32security  # type: ignore
+    except ImportError:
+        return False
+    try:
+        info = win32security.OWNER_SECURITY_INFORMATION | win32security.DACL_SECURITY_INFORMATION
+        sd = win32security.GetFileSecurity(item, info)
+        if win32security.ConvertSidToStringSid(sd.GetSecurityDescriptorOwner()) != _SID_ADMINS_PLAIN:
+            return False
+        control, _revision = sd.GetSecurityDescriptorControl()
+        if control & win32security.SE_DACL_PROTECTED:
+            return False
+        dacl = sd.GetSecurityDescriptorDacl()
+        if dacl is None or dacl.GetAceCount() == 0:
+            return False
+        for i in range(dacl.GetAceCount()):
+            ace = dacl.GetAce(i)
+            if not ace[0][1] & _INHERITED_ACE:
+                return False
+            if win32security.ConvertSidToStringSid(ace[-1]) not in _TRUSTED_OWNERS:
+                return False
+        return True
+    except Exception:  # noqa: BLE001 - what cannot be read is not known to be right
+        return False
+
+
 def secure_data_dir(path: str) -> bool:
     """Make the data folder readable and writable by administrators and LocalSystem only.
 
@@ -412,6 +452,8 @@ def secure_data_dir(path: str) -> bool:
                     # another name of a file elsewhere: its permissions are not ours to change
                     log.warning("data folder: %s is a hard link; left as it is", item)
                     continue
+                if not first and already_secured(item):
+                    continue   # as it was left the last time: nothing to run for it
                 ok &= _icacls(item, "/setowner", _SID_ADMINS, "/L", "/Q").returncode == 0
                 ok &= _icacls(item, "/reset", "/L", "/Q").returncode == 0
     except (OSError, subprocess.SubprocessError) as exc:

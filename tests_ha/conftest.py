@@ -20,7 +20,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-from custom_components.pcmole.api import PcmoleAuthError, PcmoleCommandError, PcmoleConnectionError, PcmoleOutdatedError  # noqa: E402
+from custom_components.pcmole.api import PcmoleAuthError, PcmoleCommandError, PcmoleOutdatedError  # noqa: E402
 
 pytest_plugins = "pytest_homeassistant_custom_component"
 

@@ -4014,7 +4014,7 @@ def serve_main(argv: list) -> int:
     ips = local_ipv4s()
     via = relay_url(sim.pcmole.base(), ips[0] if ips else None, sim.user) if not args.no_relay else None
     if via:
-        print(f"\nThrough PC Mole (HTTPS, PC Mole's admin token; switch on 'User simulator relay' in Home Assistant):")
+        print("\nThrough PC Mole (HTTPS, PC Mole's admin token; switch on 'User simulator relay' in Home Assistant):")
         print(f"  {via}")
         for ip in ips[1:4]:
             print(f"  or {relay_url(sim.pcmole.base(), ip, sim.user)}")

@@ -11,6 +11,28 @@ All Windows backends are injected, so the orchestrator, time accounting,
 rules, presence, the local API and the entity catalog are tested with
 in-memory fakes on Linux/macOS as well.
 
+Python 3.11 is the oldest version the project supports (`requires-python` in
+`pyproject.toml`). The workflow runs the service tests on Linux with 3.11, 3.13
+and 3.14, and on Windows with 3.12 - the version the standalone build ships -
+where the tests that only run on Windows get their turn: the handshake over real
+sockets, the exclusive listeners, signatures and catalogs read with PowerShell,
+junctions and hard links in a data folder, the tray icon.
+
+### Static checks and coverage
+
+```bash
+ruff check .          # syntax errors, pyflakes, what pylint calls an error - nothing about style
+mypy                  # the service (pcmole/), checked as a Windows program
+pytest -q --cov       # what the tests leave out (htmlcov/ with --cov-report=html)
+```
+
+The settings of all three are in `pyproject.toml`. `mypy` starts leniently: for
+each module that had findings when it was first run, the kinds of finding that
+are switched off are listed there, to be shortened one at a time; the modules
+that are not listed are checked fully. The workflow's `lint` job runs `ruff`
+and `mypy`; the coverage report of the Python 3.13 run is kept as an artifact
+of the workflow run. There is no coverage threshold.
+
 ## Home Assistant integration
 
 The integration lives in `custom_components/pcmole/` and is tested with
@@ -21,7 +43,7 @@ the tests run against **two** cores:
 
 | | Python | Install |
 |---|---|---|
-| newest release | 3.13 | `pip install pytest-homeassistant-custom-component PyTurboJPEG tzdata` |
+| newest release | 3.14 | `pip install pytest-homeassistant-custom-component PyTurboJPEG tzdata` |
 | oldest supported (2024.3) | 3.11 | `pip install pytest-homeassistant-custom-component==0.13.109 zeroconf==0.131.0 PyTurboJPEG tzdata` |
 
 Use a separate virtual environment per core (they pin conflicting versions),
@@ -103,6 +125,57 @@ The device-trigger types and their labels are taken from `USER_TRIGGERS` /
 `PC_TRIGGERS` in `pcmole/entities.py`; the script also rewrites the two lists
 in `custom_components/pcmole/const.py` when they differ. Run it after adding
 an event there.
+
+## The parts of the orchestrator
+
+`pcmole/core.py` holds the main loop: the tick and its steps, sessions, the time
+keeper's actions, activity tracking and the events. The rest of the
+`Orchestrator` class lives in mix-ins, one file per concern, and every method is
+in exactly one of them (a test checks that):
+
+| File | What |
+|---|---|
+| `commands.py` | the two command dispatchers and what they carry out |
+| `payloads.py` | the state of the PC and of each user, the entity catalog, health, the read-only API backend |
+| `agentlink.py` | the agents: reports, keeping one per seat, notifications, the tray status, locking, `agent.required` |
+| `closing.py` | carrying out rule and focus decisions; a user's rules as they are in force |
+| `reloading.py` | reloading config.yaml, the switch of mode, the work settings |
+| `mytime.py` | the page for the person at the PC, codes for more time, the export, the day schedule |
+| `corebase.py` | the constants, small helpers and the two records the parts share |
+
+All of them log as `pcmole.core`, and `core.py` passes on every name of
+`corebase.py`, so `from pcmole.core import ...` keeps working. A part never
+imports `core`.
+
+`pcmole/statekeys.py` defines the names of the state once (`User.USED_MINUTES`,
+`Pc.DEGRADED`, `Rule.STATE`). The entity catalog and the code that builds the
+state both refer to these constants - a name that exists on one side only was
+how an entity ended up without a value. A new entity that reads a new value:
+add the constant, use it in `entities.py` and where the value is produced.
+
+## Texts and translations
+
+What the person at the PC is shown is in `pcmole/messages.py` (the English
+texts, by name) and `pcmole/messages_lang.py` (Hungarian, German, French,
+Spanish). A new text: add it to `EN` and to every language - the tests fail
+until each language has it with the same placeholders - and use it through the
+orchestrator's `self.messages("name", n=5)`. A text whose number can be 1 may
+have a second form under `<name>_one`. The "My time" page has the English texts
+built in and gets the others from the service (`page_*`), the tray menu gets
+its own with the agent's settings (`menu_*`).
+
+## The schema of config.yaml
+
+`config.schema.json` is generated from the configuration reader
+(`pcmole/schema.py`); after adding or renaming a setting run
+
+```bash
+python -m pcmole schema --out config.schema.json
+```
+
+The tests fail when the file is not what the program generates, when a setting
+is missing from `config.example.yaml` (a commented line is enough) or when the
+example names something the reader does not know.
 
 ## Keeping the example config in sync
 
@@ -209,6 +282,31 @@ service registers `pcmole.exe service` as its binary and starts agents as
   and a data folder with a real junction and hard link (`mklink`). The
   Windows-only tests are skipped elsewhere; the whole file takes about ten
   seconds.
+- `tests/test_review4_*.py` come from the fourth review (`docs/REVIEW-2026-12-ISSUES.md`):
+  `_fixes` has a group of tests per defect; `_database` takes the store on its
+  own (its schema, a flush that fails half-way, several threads, a randomised
+  comparison with a model, how long things take); `_usecases` runs whole days
+  on a clock of its own and holds the entity catalog against the published
+  state, the commands, the integration's actions and the documentation - with
+  stand-ins for everything that could reach the PC (power, Windows Update,
+  shell commands) and a guard that fails the test if anything gets past them.
+- `tests/test_review5_*.py` cover what was done after that review: `_issues` the
+  defects it had recorded (one group per `D-..`), `_reliability` the database's
+  backups and restore, a start without the database, the watchdog of the main
+  loop, account changes off the loop, `agent.required` and the states that carry
+  only what changed, `_features` the pause that ends by itself, profiles by
+  date, "My time", codes for more time, the day schedule and the export,
+  `_texts_and_tools` the translations, the configuration's warnings, the schema
+  and the diagnostics bundle, and `_quality` the facts the project states about
+  itself (the names of the state, the example configuration, the Python
+  versions, the static checks). `tests_ha/test_review5.py` is the Home
+  Assistant side: partial states, the pause's fields, the repairs.
+- `tests/test_review4_gui.py` runs the script of the setup page and of the
+  "My activity" page under **Node.js** (any current version; no packages)
+  against a small stand-in for the page, and reads what it produced with an
+  HTML parser; without `node` on the path those tests are skipped. The same
+  file puts a real tray icon into the notification area - on Windows with
+  pywin32 and a desktop only; an icon appears for a few seconds while it runs.
 - The parts that need administrator rights or real hardware are not covered by
   unit tests: installing the service, the data-folder permissions, logon
   blocking, the tray, UI Automation, Core Audio, switching a display off and

@@ -26,6 +26,18 @@ thread reading the connection; every `close` request gets a `closed` answer
 
 ## The main loop (`pcmole/core.py`)
 
+`core.py` holds the loop itself; the rest of the orchestrator is in mix-ins
+beside it (`commands.py`, `payloads.py`, `agentlink.py`, `closing.py`,
+`reloading.py`, `mytime.py`, with `corebase.py` for what they share - see
+[DEVELOPMENT.md](DEVELOPMENT.md#the-parts-of-the-orchestrator)).
+
+A watchdog thread looks at the round in progress (`watchdog.py`): one that has
+not finished after `time_limits.watchdog_seconds` ends the process, and Windows
+starts the service again. Login blocks and unblocks run on a worker thread
+(`blockworker.py`); the loop asks, and the result comes back to it as a queued
+item. Between the end of one round and the start of the next there is always a
+short pause, whatever woke the loop.
+
 Every tick (default 5 s; faster in console mode):
 
 1. Check `config.yaml` for changes (hot reload) and drain queued commands
@@ -266,7 +278,22 @@ are written at once.
 pcmole/
   __main__.py     CLI (run, install, harden, check-config, init-config, pin-hash, ...)
   service.py      pywin32 service wrapper + install-time hardening
-  core.py         orchestrator / main loop
+  core.py         orchestrator: the main loop, its steps, sessions, activity, events
+  commands.py     ... its commands (entity and JSON dispatchers and what they carry out)
+  payloads.py     ... the state it publishes, the entity catalog, health
+  agentlink.py    ... its side of the agents: reports, notifications, tray status, locking
+  closing.py      ... carrying out rule and focus decisions
+  reloading.py    ... reloading the configuration, the switch of mode
+  mytime.py       ... the page for the person at the PC, codes, export, the day schedule
+  corebase.py     what those parts share: constants, small helpers
+  statekeys.py    the names of the state, defined once for the catalog and what builds the state
+  watchdog.py     ends the process when a round of the main loop does not finish
+  blockworker.py  login blocks and unblocks off the main loop
+  messages.py     the texts a user sees, by name (messages_lang.py: hu, de, fr, es)
+  schedule.py     a user's day as a list of spans (pure logic)
+  totp.py         one-time codes for more time without Home Assistant (pure logic)
+  schema.py       the JSON Schema of config.yaml, made from the reader's own lists
+  diagnostics.py  the zip for a problem report (configuration without secrets, logs, health)
   timekeeper.py   daily/weekly/bedtime accounting + enforcement decisions (pure logic)
   rules.py        per-app / per-site limits (daily, weekly), blocklists, focus mode (pure logic)
   presence.py     active / passive / idle / away from the agent's signals (pure logic)
@@ -282,7 +309,7 @@ pcmole/
   config.py       YAML schema + validation
   entities.py     Home Assistant entity definitions for the API catalog (incl. device triggers, camera)
   api.py          optional local REST / WebSocket API (+ entity catalog; write token and read-only token)
-  webui.py        the setup / status page and the employees' "My activity" page
+  webui.py        the setup / status page, the employees' "My activity" page and the "My time" page
   usersim_relay.py the API's relay to the user simulator (tools/usersim), a test tool
   discovery.py    mDNS announcement of the API for the Home Assistant integration
   telemetry.py    psutil metrics + top processes

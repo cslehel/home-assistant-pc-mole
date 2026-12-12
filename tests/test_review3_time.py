@@ -10,7 +10,6 @@ from pcmole.config import Config
 from pcmole.models import SessionInfo
 from pcmole.store import Store
 from pcmole.timekeeper import TimeKeeper, wall_seconds_ahead
-from pcmole import util
 from pcmole.util import LOCAL_TZ, LocalTimezone, make_clock
 
 
@@ -108,24 +107,28 @@ time_limits:
     assert tk._runtime["kid"].grace_started == started
 
 
-def test_bonus_on_the_daily_or_weekly_budget_restarts_the_grace_period():
+def test_bonus_that_is_enough_on_the_daily_or_weekly_budget_restarts_the_grace_period():
     tk, store = make_tk("""
 time_limits:
   users: [{name: kid, daily_limit_minutes: 10, weekly_limit_minutes: 600, grace_seconds: 60}]
 """)
     now = datetime(2026, 10, 13, 15, 0)
     store.add_usage("kid", now.date(), active=3600)
-    in_grace(tk, now)
+    started = in_grace(tk, now)
     assert tk.status("kid", now).limiting_factor == "daily"
-    tk.add_bonus_minutes("kid", now.date(), 5)       # not enough, but minutes are what is short: reset
+    tk.add_bonus_minutes("kid", now.date(), 5)       # not enough (an hour is used): still out of time,
+    assert tk._runtime["kid"].grace_started == started   # so no new minute of grace (D-07)
+    tk.add_bonus_minutes("kid", now.date(), 60)      # enough: the user has time again
     assert tk._runtime["kid"].grace_started is None
     tk2, store2 = make_tk("""
 time_limits:
   users: [{name: kid, weekly_limit_minutes: 30, grace_seconds: 60}]
 """)
     store2.add_usage("kid", now.date(), active=3600)
-    in_grace(tk2, now)
+    started = in_grace(tk2, now)
     assert tk2.status("kid", now).limiting_factor == "weekly"
+    tk2.add_bonus_minutes("kid", now.date(), 10)     # 30 + 10 minutes against an hour used: not enough
+    assert tk2._runtime["kid"].grace_started == started
     tk2.add_bonus_minutes("kid", now.date(), 60)
     assert tk2._runtime["kid"].grace_started is None
 

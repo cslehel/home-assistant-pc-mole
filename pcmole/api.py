@@ -19,6 +19,10 @@ configured.  Endpoints (all JSON):
     POST /api/reload            hot-reload config.yaml    (admin)
     GET  /api/ws                WebSocket: pushes {"type":"state",...} on change,
                                 accepts the same JSON commands as /api/command
+                                (?delta=1: only the parts of the state that changed are
+                                pushed, marked "partial": true; the whole state once a minute)
+    GET  /api/users/<user>/schedule   today as a list of spans (open, bedtime, outside the hours)
+    GET  /api/users/<user>/export     everything recorded (?days=90&format=csv)
 
 Authentication: ``Authorization: Bearer <token>`` or ``?token=``.  Reads from
 loopback need no token; every write does.  Without a token configured the API
@@ -48,7 +52,10 @@ second server of this class (``me_only``, on ``127.0.0.1`` only) serves each
 employee their own figures and nothing else:
 
     GET  /me                    the "My activity" page (HTML; holds no data itself)
-    GET  /api/me                the figures of the employee whose link this is
+    GET  /api/me                the figures of the person whose link this is
+    GET  /api/me/export         ... everything recorded about them, to download (?days=90&format=csv)
+    POST /api/me/request        "My time": ask for more time ({"minutes": 30})
+    POST /api/me/code           "My time": redeem a code for more time ({"code": "123456"})
                                 (``Authorization: Bearer <link token>``)
 
 The relay to the user simulator, a test tool (``usersim_relay``; off unless switched on,
@@ -67,6 +74,7 @@ address, and connections are capped and given a deadline for their request.
 from __future__ import annotations
 
 import base64
+import contextlib
 import errno
 import hashlib
 import http.client
@@ -85,7 +93,7 @@ import struct
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Protocol
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import usersim_relay
@@ -184,7 +192,7 @@ def cert_fingerprint(path: Optional[str]) -> Optional[str]:
         return None
 
 
-class ApiBackend:
+class ApiBackend(Protocol):
     """What the orchestrator implements for the API (duck-typed; see core.py)."""
 
     def api_health(self) -> dict[str, Any]: ...
@@ -201,6 +209,12 @@ class ApiBackend:
     def api_config_write(self, text: str) -> dict[str, Any]: ...
     def api_reload(self) -> dict[str, Any]: ...
     def api_my_data(self, token: Optional[str]) -> Optional[dict[str, Any]]: ...
+    # (the next ones are looked up when asked for: a backend without them answers 404)
+    def api_schedule(self, user: str) -> Optional[dict[str, Any]]: ...
+    def api_export(self, user: str, days: Any = 90) -> Optional[dict[str, Any]]: ...
+    def api_my_export(self, token: Optional[str], days: Any = 90) -> Optional[dict[str, Any]]: ...
+    def api_my_action(self, token: Optional[str], action: str, data: Any) -> Optional[dict[str, Any]]: ...
+    def api_said_by(self, origin: Optional[str]) -> Any: ...
     def api_usersim(self, user: Optional[str]) -> dict[str, Any]: ...
     def api_usersim_log(self, user: str, what: str) -> None: ...
 
@@ -253,15 +267,46 @@ class _WsProtocolError(Exception):
         self.code = code
 
 
+FULL_STATE_SECONDS = 60.0   # a client that takes partial states gets the whole state this often all the same
+
+
+class StateParts:
+    """A state message taken apart: the PC's part and each user's as JSON text with a digest.
+
+    One push is some 12 KB every five seconds to every client - 200 MB a day each - and the
+    reader has to look at all of it to find the three values that changed.  A client that
+    asks for it (``/api/ws?delta=1``) is sent a part only when its content is not what that
+    client got last."""
+
+    def __init__(self, message: dict[str, Any]):
+        self.pc_text = json.dumps(message.get("pc") or {}, default=str)
+        self.pc_digest = self._digest(self.pc_text)
+        self.users: dict[str, tuple[str, str]] = {}
+        for user, payload in (message.get("users") or {}).items():
+            text = json.dumps(payload, default=str)
+            self.users[str(user)] = (text, self._digest(text))
+
+    @staticmethod
+    def _digest(text: str) -> str:
+        return hashlib.blake2b(text.encode("utf-8"), digest_size=12).hexdigest()
+
+
 class _WsClient:
     """One WebSocket connection.  Frames are queued and written by the client's own
     thread, so a client that stops reading can never block the caller (the service's
     main loop pushes state through here); a client whose queue fills up is dropped."""
 
-    def __init__(self, sock: socket.socket, lock: Optional[threading.Lock] = None, anonymous: bool = False):
+    def __init__(self, sock: socket.socket, lock: Optional[threading.Lock] = None, anonymous: bool = False,
+                 delta: bool = False):
         self.sock = sock
         self.alive = True
         self.anonymous = anonymous     # connected without a token: takes one of the few slots for those
+        # asked for with /api/ws?delta=1: only the parts of the state that changed are sent, with
+        # the whole state every FULL_STATE_SECONDS (see StateParts)
+        self.delta = delta
+        self._sent_pc: Optional[str] = None
+        self._sent_users: dict[str, str] = {}
+        self._full_at = float("-inf")
         self._io_lock = lock           # TLS: reading and writing take turns on the connection
         self._queue: "queue.Queue[Optional[bytes]]" = queue.Queue(maxsize=WS_QUEUE)
         self._writer = threading.Thread(target=self._write_loop, name="api-ws-writer", daemon=True)
@@ -269,6 +314,30 @@ class _WsClient:
 
     def send_text(self, text: str) -> bool:
         return self.send(0x1, text.encode("utf-8"))
+
+    def state_text(self, parts: "StateParts", now: float) -> str:
+        """The state message for this client: the parts that are not what it was sent last, or -
+        when the last whole state is FULL_STATE_SECONDS old - all of it.  A partial message
+        says so (``partial``) and names every user there is (``users_all``), so that one who
+        is gone can be dropped; it is sent also when nothing changed (the reader's sign that
+        the PC is there)."""
+        full = now - self._full_at >= FULL_STATE_SECONDS
+        out = ['{"type":"state"']
+        if full:
+            self._full_at = now
+        else:
+            out.append(',"partial":true')
+        if full or parts.pc_digest != self._sent_pc:
+            out.append(',"pc":' + parts.pc_text)
+        changed = [f"{json.dumps(user)}:{text}" for user, (text, digest) in parts.users.items()
+                   if full or self._sent_users.get(user) != digest]
+        out.append(',"users":{' + ",".join(changed) + "}")
+        if not full:
+            out.append(',"users_all":' + json.dumps(list(parts.users)))
+        out.append("}")
+        self._sent_pc = parts.pc_digest
+        self._sent_users = {user: digest for user, (_text, digest) in parts.users.items()}
+        return "".join(out)
 
     def send(self, opcode: int, payload: bytes) -> bool:
         if not self.alive:
@@ -708,6 +777,7 @@ class ApiServer:
         # the employees' "My activity" page: ``me_only`` serves it and nothing else (workplace mode)
         self.me_html = me_html
         self.me_only = me_only
+        self.me_kind = "activity"   # ... or "time": the "My time" page of parental mode, which may also ask
         self.me_headers = self._page_headers(me_html) if me_html else {}
         # workplace mode: no reads without a token from the PC itself either (set by the service)
         self.private_reads = False
@@ -905,6 +975,11 @@ class ApiServer:
             return "config editing disabled (api.allow_config_edit)"
         return None
 
+    def origin(self, level: int, address: str) -> str:
+        """Who is asking, as the event log records it: which token and from where."""
+        token = "admin token" if level >= ADMIN and self.admin_token else "token"
+        return f"{token} from {address}"
+
     @property
     def open_local_reads(self) -> bool:
         """May programs on the PC itself read without a token?  Not once a read token is set,
@@ -921,10 +996,21 @@ class ApiServer:
             clients = list(self._clients)
         if not clients:
             return 0
-        text = json.dumps(message, default=str)
+        text: Optional[str] = None
+        parts: Optional[StateParts] = None
+        is_state = message.get("type") == "state" and isinstance(message.get("users"), dict)
+        now = time.monotonic()
         sent = 0
         for c in clients:
-            if c.send_text(text):
+            if c.delta and is_state:
+                if parts is None:
+                    parts = StateParts(message)
+                payload = c.state_text(parts, now)
+            else:
+                if text is None:
+                    text = json.dumps(message, default=str)
+                payload = text
+            if c.send_text(payload):
                 sent += 1
         with self._clients_lock:
             self._clients = [c for c in self._clients if c.alive]
@@ -1051,6 +1137,33 @@ class _Handler(BaseHTTPRequestHandler):
     def _page(self) -> None:
         api = self.server_api
         self._text(200, api.html or "<html><body>pcmole</body></html>", "text/html; charset=utf-8", api.page_headers)
+
+    def _said_by(self, level: Optional[int] = None):
+        """A context in which what the backend writes to its event log records who asked: the
+        token's level and the address of this request (see ``Store.said_by``)."""
+        api = self.server_api
+        said = getattr(api.backend, "api_said_by", None)
+        if said is None:
+            return contextlib.nullcontext()
+        return said(api.origin(self._level() if level is None else level, self.client_address[0]))
+
+    def _export(self, export: Optional[dict[str, Any]]) -> None:
+        """Answer with an export: JSON, or - with ``?format=csv`` - a file to download."""
+        if export is None:
+            self._json(404, {"error": "unknown user"})
+            return
+        query = parse_qs(urlsplit(self.path).query)
+        if query.get("format", ["json"])[0].strip().lower() != "csv":
+            self._json(200, export)
+            return
+        from .mytime import export_csv
+
+        name = re.sub(r"[^a-z0-9_-]+", "_", str(export.get("user", "user")).lower()) or "user"
+        self._text(200, export_csv(export), "text/csv; charset=utf-8",
+                   {"Content-Disposition": f'attachment; filename="pcmole-{name}-{export.get("from")}-{export.get("to")}.csv"'})
+
+    def _days(self) -> Any:
+        return parse_qs(urlsplit(self.path).query).get("days", [90])[0]
 
     def _token(self) -> Optional[str]:
         auth = self.headers.get("Authorization", "")
@@ -1187,6 +1300,11 @@ class _Handler(BaseHTTPRequestHandler):
                 else:
                     data, fmt = shot
                     self._bytes(200, data, "image/png" if fmt == "png" else "image/jpeg")
+            elif path.startswith("/api/users/") and path.endswith("/schedule") and hasattr(api.backend, "api_schedule"):
+                data = api.backend.api_schedule(unquote(path[len("/api/users/"):-len("/schedule")]))
+                self._json(200 if data else 404, data or {"error": "unknown user"})
+            elif path.startswith("/api/users/") and path.endswith("/export") and hasattr(api.backend, "api_export"):
+                self._export(api.backend.api_export(unquote(path[len("/api/users/"):-len("/export")]), self._days()))
             elif path.startswith("/api/users/") and path.endswith("/report"):
                 query = parse_qs(urlsplit(self.path).query)
                 try:
@@ -1253,8 +1371,32 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json(401, {"error": "expired"})
             else:
                 self._json(200, data)
+        elif path == "/api/me/export":
+            export = api.backend.api_my_export(self._token(), self._days())
+            if export is None:
+                self._json(401, {"error": "expired"})
+            else:
+                self._export(export)
         else:
             self._json(404, {"error": "not found"})
+
+    def _me_post(self, path: str) -> None:
+        """What the page for the person at the PC may ask for: more time, or the redeeming of a
+        code ("My time").  Like everything on this server it needs the link, in the request's
+        header - which a page of another site cannot send."""
+        api = self.server_api
+        # ("My activity" only reads: nothing of the backend is even looked at for a POST there)
+        if api.me_kind != "time" or path not in ("/api/me/request", "/api/me/code"):
+            self._refuse("not found", 404)
+            return
+        auth = self.headers.get("Authorization", "")
+        link = auth[7:].strip() if auth.lower().startswith("bearer ") else None
+        data = self._body_json()
+        result = api.backend.api_my_action(link, path.rsplit("/", 1)[1], data)
+        if result is None:
+            self._json(401, {"error": "expired"})
+        else:
+            self._json(200, result)
 
     def _usersim(self, method: str) -> None:
         """The relay to the user simulator (``usersim_relay``): admin token, the relay switched on,
@@ -1329,8 +1471,8 @@ class _Handler(BaseHTTPRequestHandler):
         api = self.server_api
         path = urlsplit(self.path).path.rstrip("/")
         try:
-            if api.me_only:   # the "My activity" server only reads
-                self._refuse("not found", 404)
+            if api.me_only:   # the page for the person at the PC: two requests of its own, nothing else
+                self._me_post(path)
                 return
             if not self._authorized(write=True):
                 self._refuse("token required")
@@ -1343,12 +1485,16 @@ class _Handler(BaseHTTPRequestHandler):
                 if is_admin_command(data) and self._level() < ADMIN:
                     self._json(403, {"ok": False, "error": "admin token required (api.admin_token)"})
                     return
-                self._json(200, api.backend.api_command(data))
+                with self._said_by():
+                    result = api.backend.api_command(data)
+                self._json(200, result)
             elif path == "/api/reload":
                 if self._level() < ADMIN:
                     self._refuse("admin token required (api.admin_token)", 403)
                     return
-                self._json(200, api.backend.api_reload())
+                with self._said_by():
+                    result = api.backend.api_reload()
+                self._json(200, result)
             elif path == "/api/usersim" or path.startswith("/api/usersim/"):
                 self._usersim("POST")
             else:
@@ -1372,7 +1518,9 @@ class _Handler(BaseHTTPRequestHandler):
             if path == "/api/config":
                 if not self._config_allowed():
                     return
-                result = api.backend.api_config_write(self._body_text())
+                text = self._body_text()
+                with self._said_by():
+                    result = api.backend.api_config_write(text)
                 self._json(200 if result.get("ok") else 400, result)
             else:
                 self._json(404, {"error": "not found"})
@@ -1410,7 +1558,8 @@ class _Handler(BaseHTTPRequestHandler):
         lock = threading.Lock() if isinstance(sock, ssl.SSLSocket) else None
         if lock is None:
             sock.settimeout(None)
-        client = _WsClient(sock, lock=lock, anonymous=level < READ)
+        wants = parse_qs(urlsplit(self.path).query).get("delta", ["0"])[0].strip().lower()
+        client = _WsClient(sock, lock=lock, anonymous=level < READ, delta=wants in ("1", "true", "yes", "on"))
         self._reader.to_websocket(lambda: client.alive, lock)
         if not api._add_client(client):
             client.send(0x8, struct.pack("!H", 1013))  # try again later
@@ -1486,7 +1635,8 @@ class _Handler(BaseHTTPRequestHandler):
         payload = {k: v for k, v in msg.items() if k not in ("type", "id", "token")}
         if is_admin_command(payload) and level < ADMIN:
             return {"ok": False, "error": "admin token required (api.admin_token)"}
-        return api.backend.api_command(payload)
+        with self._said_by(level):
+            return api.backend.api_command(payload)
 
 
 def read_config_text(path: Optional[str]) -> str:

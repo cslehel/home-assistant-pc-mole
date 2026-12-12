@@ -29,6 +29,7 @@ from .const import (
     CONF_TOKEN,
     DEFAULT_PORT,
     DOMAIN,
+    ATTENTION_ISSUES,
     ISSUE_MOVED,
     ISSUE_WRONG_PC,
     PLATFORMS,
@@ -118,7 +119,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     for the PC goes too.  (The roll-up's own entry takes its device and entities with it.)"""
     if is_rollup_entry(entry):
         return
-    for kind in (ISSUE_WRONG_PC, ISSUE_MOVED):
+    for kind in (ISSUE_WRONG_PC, ISSUE_MOVED, *ATTENTION_ISSUES):
         ir.async_delete_issue(hass, DOMAIN, issue_id(kind, entry.entry_id))
     try:
         await Store(hass, 1, f"{DOMAIN}.{entry.entry_id}").async_remove()

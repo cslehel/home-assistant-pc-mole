@@ -145,7 +145,7 @@ when only one PC is configured) and an optional `pin` field for the parent PIN:
 | `pcmole.reward` | `user`, `name` |
 | `pcmole.set_limit` | `user`, `scope` (today / weekday / weekend / weekly), `minutes` (empty = drop the override, the limit from `config.yaml` applies again; `unlimited` = no limit) |
 | `pcmole.clear_overrides` | `user` |
-| `pcmole.block` / `pcmole.unblock` | `user` |
+| `pcmole.block` / `pcmole.unblock` | `user`; `block` also takes `minutes` or `until` (a time): the pause then ends by itself |
 | `pcmole.focus` / `pcmole.focus_off` | `user`, `minutes`, `allow` |
 | `pcmole.extend_bedtime` | `user`, `minutes` |
 | `pcmole.rule_enabled` / `pcmole.rule_limit` | `user`, `rule`, `enabled` / `minutes` (empty = back to the configured limit, `unlimited` = none), `scope` (today / weekly) |
@@ -403,11 +403,15 @@ seat"*, *"came back to the seat"*, *"had a seat that could not be locked"*
 *"service started"*,
 *"configuration reloaded"*, *"parent PIN entered"*, *"wrong parent PIN"*,
 *"needs a reboot for updates"*, *"has Windows updates pending"*, *"USB
-devices changed"*, *"printer reported an error"*.
+devices changed"*, *"printer reported an error"*, *"configuration could not be
+loaded"*, *"has a PC Mole update available"*. Per user there are also *"had the
+list of blocked apps and websites changed"* (`blocklist_changed`, with `item`
+and `blocked`), *"had the app and website rules changed"*, *"had a seat locked
+or logged off because its agent was not running"* (`agent.required`), *"got more
+time with a code"* and *"typed too many wrong codes for more time"*.
 
-Two more events are fired as `pcmole_event`, without a device trigger:
-`pcmole_update_available` (a newer PC Mole release was found) and
-`blocklist_changed` (with `user`, `item` and `blocked`).
+Every event the PC announces has a trigger; the list comes with the PC's entity
+catalog, so a newer PC offers its new ones without an update of the integration.
 
 ## Tampering and service health
 
@@ -431,6 +435,24 @@ Per PC, under *Diagnostic*:
 - **`Service errors`** (how many checks failed since the service started; the
   attributes carry the last error) and **`Last complete check`** (a time
   stamp) are disabled by default; enable them when you look into a problem.
+- **`Configuration warnings`** counts what `config.yaml` was warned about when
+  the PC last read it, with the texts as attributes: a misspelt setting name
+  (which is ignored - "`daily_limit_minuts` is not a setting - did you mean
+  `daily_limit_minutes`?"), a limit written as `off`, a bedtime without a wake
+  time. `pcmole.exe check-config` on the PC prints the same list.
+
+Three of these are also raised as **repairs** (Settings → System → Repairs),
+where Home Assistant shows what needs attention, each with a text that says
+what to do: *"PC Mole on … is not working properly"* (with the reason: the
+configuration that could not be loaded, the database, the step that fails),
+*"A monitored account on … is an administrator"* and *"Possible tampering with
+PC Mole on …"*. They go away by themselves when the cause is gone.
+
+A `config.yaml` that stops loading *while the service runs* - a typing error in
+an edit - is reported the same way as one that does not load at the start: the
+settings from before stay in force, `Service problem` turns on, the
+*"configuration could not be loaded"* trigger fires and the repair says what is
+wrong, until a file that loads is there.
 
 ```yaml
 # Tell a parent when a child's PC Mole agent was ended
@@ -445,6 +467,19 @@ automation:
         data:
           title: "PC Mole"
           message: "Kevin's PC: {{ states('sensor.family_pc_kevin_tampering_reason') }}"
+```
+
+## Pausing for a while
+
+`pcmole.block` with `minutes` (or `until`, a time) pauses a user's access and
+gives it back by itself - "off until dinner is over" without anybody having to
+remember to end it. The *access paused* switch shows the pause; its attributes
+say when it ends (`until`, `remaining_minutes`).
+
+```yaml
+# Dinner: everybody off the PC for 45 minutes
+action: pcmole.block
+data: {user: kevin, minutes: 45}
 ```
 
 ## Profiles (holiday, school day ...)
@@ -478,6 +513,25 @@ automation:
 ```
 
 The event `profile_changed` (with a device trigger) reports every switch.
+
+The PC can also follow the calendar by itself, without an automation:
+`profile_schedule` in `config.yaml` names the days a profile is in force -
+dates, ranges of dates (without a year: every year) and days of the week.
+
+```yaml
+time_limits:
+  profiles:
+    holiday: {daily_limit_minutes: 180, bedtime: "22:00"}
+    weekend: {daily_limit_minutes: 120}
+  profile_schedule:
+    holiday: ["2026-12-21..2027-01-04", "07-01..08-31"]
+    weekend: [sat, sun]
+```
+
+Dates come before days of the week. The profile is switched when what the
+calendar asks for *changes* - the first day of the holidays, the first day
+after them; in between a profile chosen by hand (the select, the action) stays.
+A switch by the calendar is a `profile_changed` event with `source: schedule`.
 
 ## Asking for more time
 
@@ -563,6 +617,23 @@ PC it was made on), so it is refused for the "all PCs" device.
 
 ## Upgrade notes
 
+- **The version after 0.7.1** - the PC and the integration can be updated in either order:
+  - An `api.token` (or read / admin token) shorter than **12 characters** on an API that is
+    reachable from the network is now a configuration error. A PC with such a token keeps
+    running on its last working configuration and says so (*Service problem*, a repair);
+    `pcmole.exe setup-api` or `api-token` makes a new one, which then has to be entered in the
+    integration again (*Reconfigure*).
+  - Limited users get **My time** in the tray, served on `127.0.0.1:47393`
+    (`time_limits.my_time`, `my_time_port`).
+  - In focus mode a page whose website is only known from its **window title** is no longer
+    taken for an allowed site (`focus.allow_unknown_sites: true` brings that back), and a new
+    tab is closed as a tab instead of ending the browser.
+  - A bonus that leaves a user still out of time no longer starts a new minute of grace.
+  - New repairs may appear at once for what was only a sensor before: a monitored account
+    that is an administrator, a tampering warning that was never cleared.
+  - The integration asks the PC for changes only; a PC that is not updated yet simply keeps
+    sending whole states.
+  - From a Python install: Python 3.11 or newer is needed.
 - The integration now checks that the PC answering at an entry's address is
   the PC that was added. If you changed `device.id` on a PC after adding it,
   the entry reports "a different PC answers": remove it and add the PC again.

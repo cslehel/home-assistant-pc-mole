@@ -202,7 +202,8 @@ class PcmoleClient:
 
     @property
     def ws_url(self) -> str:
-        return ("wss://" if self.tls else "ws://") + self.base_url.split("://", 1)[1] + "/api/ws"
+        # delta=1: the PC sends only the parts of the state that changed (an older service ignores it)
+        return ("wss://" if self.tls else "ws://") + self.base_url.split("://", 1)[1] + "/api/ws?delta=1"
 
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token}"} if self.token else {}

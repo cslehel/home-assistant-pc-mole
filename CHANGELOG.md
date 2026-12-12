@@ -6,6 +6,167 @@ section of the version being tagged as the release notes.
 
 ## [Unreleased]
 
+From the fourth full review: every defect it found is fixed, and most of what it suggested is
+done (`docs/REVIEW-2026-12-ISSUES.md`, `docs/REVIEW-2026-12-SUGGESTIONS.md`). Python 3.11 is now the
+oldest supported version.
+
+### Added
+
+- **A pause that ends by itself.** `pcmole.block` takes `minutes` or `until` (a time): "off until
+  dinner is over" comes back without anybody remembering to end it. The *access paused* switch
+  shows when. Making a pause in force end sooner needs the parent PIN, like ending it.
+- **Profiles by date.** `profile_schedule` names the days a profile is in force by itself - dates,
+  ranges of dates (without a year: every year), days of the week. A profile chosen by hand stays
+  until the calendar changes.
+- **"My time".** A limited user opens a page from the tray with what is left today and this week,
+  the day's open hours, bedtime, the rules with their limits, the last seven days - and asks for
+  more time there. On `127.0.0.1` only, behind a link made for the user's own session
+  (`time_limits.my_time`).
+- **Why something was closed.** The last five closing decisions per user ("16:42 youtube.com: Your
+  daily time for YouTube (30 min) is used up.") are in the tray menu, on "My time" and in the
+  attributes of the *activity* sensor.
+- **Codes for more time without Home Assistant.** One secret per amount in any authenticator app
+  (`time_limits.offline_codes`; `pcmole.exe offline-code` makes one); the six digits are typed into
+  "My time" and checked offline. Each code works once.
+- **Languages.** Everything the person at the PC is shown - warnings, the tray, "My time" - in
+  English, Hungarian, German, French or Spanish (`language:`), and single texts in a family's own
+  words (`messages:`).
+- **`agent.required: lock | logoff`.** The seat of a limited user with rules, blocked items or
+  focus mode whose agent has not reported for two minutes is locked or logged off: without an
+  agent nothing closes a blocked program, and a user can end it - or keep it from connecting.
+- **Configuration warnings where the mistake is looked for.** What `config.yaml` is warned about
+  - a misspelt setting, a limit written as `off` - is a sensor in Home Assistant (*Configuration
+  warnings*) and part of `check-config`, which fails on warnings with `--strict`.
+- **Repairs in Home Assistant** for what needs a person, each with what to do: the service is not
+  working properly (with the reason), a monitored account is an administrator, tampering is
+  suspected.
+- **The day as a schedule** (`GET /api/users/<user>/schedule`: open, bedtime, outside the hours,
+  when the time left runs out, when the day opens again) and **an export**
+  (`GET /api/users/<user>/export`, JSON or CSV; a *Download* button on "My activity").
+- **`pcmole.exe diagnostics`**: one zip for a problem report - the configuration without its
+  secrets, the last logs, what `check-config` and `selftest` say, the health figures.
+- **A JSON Schema for `config.yaml`** (`config.schema.json`, `pcmole.exe schema`): with the first
+  line of the example configuration an editor completes setting names and underlines a misspelt
+  one.
+- **Who asked.** Events made by a command through the API record which token it came with and
+  from which address (`origin` in `GET /api/events`).
+- Device triggers for `pcmole_update_available`, `blocklist_changed` and `rules_changed`: every
+  event the PC announces has one now.
+
+### Reliability
+
+- **The database is backed up every day** (`storage.backups`, three copies) and the newest sound
+  copy takes the place of a database that is found corrupt - with it what was set from Home
+  Assistant and lives nowhere else: rules, the block list, limit overrides, the bonus.
+- **A database that cannot be opened no longer keeps the service from starting.** The limits of
+  `config.yaml` are enforced from memory, the service is "degraded" and says why, and the file is
+  tried again every minute; what was counted meanwhile is added to it.
+- **A watchdog for the main loop.** A round that has not finished after five minutes (a call into
+  Windows that never returns) ends the process, with every thread's position in the log; Windows
+  starts the service again (`time_limits.watchdog_seconds`).
+- **Account changes no longer hold the loop up.** Blocking a login (`net.exe`, up to 20 seconds)
+  runs on a thread of its own; the limits of everybody else and the API go on meanwhile.
+- **A `config.yaml` that stops loading while the service runs is reported** like one that does
+  not load at the start: *Service problem*, the `config_invalid` event, a repair - until a file
+  that loads is there. The settings from before stay in force.
+
+### Changed
+
+- **In focus mode a new tab costs the tab, not the browser.** A browser window without a website
+  (a new tab, the settings) was closed as a program, with every allowed page in it. The same for a
+  rule on a site category.
+- **A website known only from a window title is not an allowed site** in focus mode (with
+  `url_method: uia`): the address bar could not be read, and a page can call itself anything.
+  `focus.allow_unknown_sites` keeps such pages.
+- **A token that can be tried from the network must be at least 12 characters long**; a shorter
+  `api.token`, `read_token` or `admin_token` on a non-loopback `api.host` is a configuration
+  error. (`setup-api` and `api-token` make 32.)
+- **Minutes that come through the API are bounded where they are stored**: a bonus to a day
+  either way, a daily limit and a bedtime extension to a day, a weekly limit to a week.
+- **A grant that is not enough no longer restarts the minute of grace**: a user who is still out
+  of time after it is logged off when the countdown that was running ends.
+- **The tray says why nothing is left**: "This week's time is used up", "Today's time is used
+  up", "25 min left this week" - not "0 min left today".
+- **Less traffic to Home Assistant.** The integration asks for changes only
+  (`/api/ws?delta=1`): a part of the state is sent when it changed, the whole state once a minute.
+  A flush of the database writes the rows that changed, not every program and website of the day.
+- **`PUT /api/config` no longer changes the file and answers with an error**: what could fail when
+  applying a configuration is checked before the file is replaced.
+- The service's start is faster on a data folder with many files: an entry that is already
+  secured gets no `icacls` processes. The site categories are sorted once, not for every window.
+  Between two rounds of the main loop there is always a short pause, whatever woke it.
+- `core.py` is split: the main loop stays, the rest of the orchestrator is in `commands.py`,
+  `payloads.py`, `agentlink.py`, `closing.py`, `reloading.py` and `mytime.py`. The names of the
+  state exist once (`statekeys.py`) for the entity catalog and for what builds the state.
+
+### Fixed
+
+- **A sensor pattern that is no regular expression no longer stops the
+  service from starting.** `hardware_sensors.include` / `exclude` were not
+  checked: `exclude: ['*fan']` loaded, was kept as the last good configuration,
+  and the service then failed while starting - again after every restart. The
+  patterns are now checked with the rest of the configuration, and a pattern
+  that cannot be used is left out instead of ending the start.
+- **A misspelt setting is named in the log.** `daily_limit_minuts: 60` in a
+  user's block was no limit at all, without a word; the same in a rule, in
+  `time_limits.default_policy` and at the top level (`tim_limits:`). Each is
+  now a warning that says what was probably meant. The file still loads.
+- **`pcmole.exe pin-hash remove` hashes the PIN.** A service command anywhere
+  on the line was taken for one, so a PIN (or a file name given to `--config`)
+  that reads `remove`, `stop`, `start` ... was run as that command.
+- **`pcmole.notify` with level `error` is as urgent as it says.** The PC knows
+  `info`, `warning` and `critical`; `error` was shown like `info`, without a
+  message box over a full-screen game and without the service's own message
+  when the agent did not answer. It is now read as `critical`.
+- **The setup page** no longer ends every save with "Restart the service for:"
+  and nothing after it.
+- **`users: kevin`** (text instead of a list) is an error that says how users
+  are written; it used to become the users `k`, `e`, `v`, `i` and `n`.
+- **The mode can be switched** from Home Assistant in a `config.yaml` that
+  starts with a byte order mark ("UTF-8 with BOM").
+- **A `config.yaml` whose time stamp is ahead of the clock** is reloaded at
+  once, not when the clock has caught up with it.
+- **`hardware_sensors.interval_seconds: 0`** no longer makes the sensor thread
+  read without a pause, nor `agent.relaunch_backoff_seconds: 0` start an agent
+  that cannot start on every tick: both are at least one second (a warning says
+  so).
+- **The tray icon** answers every window message with a number: each tooltip
+  update, balloon and close made pywin32 report an error ("WNDPROC return value
+  cannot be converted to LRESULT"), unseen under the windowless agent. A second
+  icon made in the same process gets its own handlers.
+- **`unblock-all`** says what is wrong with a configuration it cannot read
+  instead of a traceback.
+- A program recorded without its `app:` / `game:` prefix no longer takes a
+  user's whole state out of the pushes; *time used this week* of a user without
+  a limit no longer names attributes that do not exist; the state "pills" of
+  the setup page are escaped like everything else on it.
+- A seat that only its agent reports as locked shows the status "locked" (it was "away").
+- Validation of `config.yaml`: a fraction in a whole-number setting is said (`api.port: 47392.9`),
+  `power.wol_port` must be a port, negative intervals are refused, `display_name` is text,
+  a command needs a command line, `warn_at_minutes: "5,1"` is read as it was meant, and
+  `hardware_sensors.max_sensors: -1` means no limit instead of dropping the last sensor.
+- The installer says when the active network is *Public*: its firewall rule is for private
+  networks, and nothing else explained why Home Assistant could not reach the PC.
+- The store reckons "today" by the service's clock (`time_limits.time_zone`), not the PC's local
+  date; `setup_logging` closes the log handlers it replaces.
+
+### Development
+
+- The workflow runs the service tests on Windows too (Python 3.12, what the standalone build
+  ships), on Linux with Python 3.11, 3.13 and 3.14, with a coverage report as an artifact, and a
+  `lint` job with `ruff` and `mypy` (settings in `pyproject.toml`).
+- Tests hold the example configuration against the settings that exist (both ways), the schema
+  against the reader, every translation against the English texts, and the documentation's Python
+  versions against the workflow.
+
+### Tests
+
+- `tests/test_review4_*.py`: 211 tests - the database on its own, the two web pages run under
+  Node.js with hostile values, the tray icon for real on Windows, whole days from login to the
+  next morning, and the agreement of the entity catalog, the published state, the commands and the
+  documentation.
+- `tests/test_review5_*.py` and `tests_ha/test_review5.py`: the tests of everything above.
+
 ## [0.7.1] - 2026-12-12
 
 ### Install

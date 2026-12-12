@@ -124,9 +124,27 @@ that are still open.
       hash-pinned build and an upgrade that rolls back (`api.py`,
       `packaging/install.ps1`).
 
+## Added with the fourth review
+- [x] A pause that ends by itself (`pcmole.block` with `minutes` / `until`).
+- [x] Profiles by date (`profile_schedule`).
+- [x] "My time": a page for the limited user, opened from the tray.
+- [x] "Why was it closed?" in the tray, on the page and in Home Assistant.
+- [x] Codes for more time when Home Assistant cannot be reached (`offline_codes`).
+- [x] Localised texts: `language:` (hu, de, fr, es) and `messages:`.
+- [x] `agent.required`: lock or log off a seat whose agent stays away.
+- [x] The day as a schedule (`GET /api/users/<user>/schedule`) and an export.
+- [x] Configuration warnings in Home Assistant, `check-config --strict`, a JSON
+      Schema for `config.yaml`, `pcmole diagnostics`.
+- [x] Repairs in Home Assistant for a service problem, an administrator account
+      and suspected tampering; a device trigger for every event.
+- [x] Backups of the database with restore, a start without the database, a
+      watchdog for the main loop, account changes off the loop.
+- [x] States that carry only what changed (`/api/ws?delta=1`).
+
 ## Ideas for later
 - [ ] Browser-extension based URL blocking (instead of closing the tab).
-- [ ] Localised tray messages.
+- [ ] A dashboard card that draws the day from the schedule endpoint.
+- [ ] Keep the previous versions of `config.yaml` when the API replaces it.
 
 Contributions welcome — the pure-logic pieces (`timekeeper`, `rules`,
 `presence`, `wellbeing`, `fleet`, `entities`) are easy to extend with tests

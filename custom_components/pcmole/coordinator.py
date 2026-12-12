@@ -60,7 +60,10 @@ from .const import (
     EVENT_SAME_SECONDS,
     EVENT_TYPE,
     FALLBACK_POLL_SECONDS,
+    ISSUE_ADMIN,
     ISSUE_MOVED,
+    ISSUE_SERVICE,
+    ISSUE_TAMPER,
     ISSUE_WRONG_PC,
     MANUFACTURER,
     PC_TRIGGERS,
@@ -102,6 +105,20 @@ def usage_summary(users: Any) -> dict[str, dict[str, Any]]:
     return out
 
 
+def merge_users(known: dict[str, Any], message: dict[str, Any]) -> dict[str, Any]:
+    """The users after a state message.  A whole state replaces what was known.  A partial one
+    (``partial``: the connection asked for changes only) holds the users whose state changed:
+    they are put over the known ones, and a user the PC no longer lists (``users_all``) goes."""
+    users = message["users"]
+    if message.get("partial") is not True:
+        return users
+    merged = {**known, **users}
+    names = message.get("users_all")
+    if isinstance(names, list):
+        merged = {user: state for user, state in merged.items() if user in names}
+    return merged
+
+
 class PcmoleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     """One instance per configured PC."""
 
@@ -129,6 +146,7 @@ class PcmoleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.device_id: Optional[str] = None       # Home Assistant device registry id
         # {"device", "name"} of the PC that answers instead of ours; None while all is well
         self.wrong_pc: Optional[dict[str, str]] = None
+        self._attention: dict[str, Optional[dict[str, str]]] = {}   # repair issue -> what it says now (None: not raised)
         self._identity_confirmed = False            # the PC proved who it is since setup / the last connection
         # May our token do what only the admin token may (run custom commands, reload the
         # configuration, install an update)?  None until the PC has said (an older one never does).
@@ -430,6 +448,41 @@ class PcmoleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._check_unknown_users()
         self._check_catalog_changed()
         self._save_usage()
+        self._check_attention()
+
+    @callback
+    def _check_attention(self) -> None:
+        """Raise - and take back - the repairs for what the PC reports that needs a person: a
+        problem of the service itself, a monitored account that is an administrator, signs of
+        tampering.  They are sensors as well, but somebody has to look at a sensor; a repair is
+        where Home Assistant shows what needs attention, with a text that says what to do."""
+        pc, name = self.pc, self.entry.title
+        problem: Optional[dict[str, str]] = None
+        if pc.get("degraded") is True:
+            health = pc.get("health") if isinstance(pc.get("health"), dict) else {}
+            parts = [str(pc.get("config_problem") or "")]
+            database = str(health.get("database") or "ok")
+            parts.append("" if database == "ok" else f"the database {database}")
+            parts += [f"{step} fails" for step in (health.get("failing_steps") or {})]
+            parts += [f"{part} could not start" for part in (health.get("not_started") or {})]
+            problem = {"name": name, "reason": "; ".join(p for p in parts if p)[:600] or "see the service's log"}
+        details = pc.get("admin_account_details") if isinstance(pc.get("admin_account_details"), dict) else {}
+        accounts = [str(a) for a in (details.get("accounts") or [])]
+        admins = {"name": name, "accounts": ", ".join(accounts)[:300]} if pc.get("admin_account") is True and accounts else None
+        flagged = [f"{state.get('name') or user} ({state.get('tamper_reason') or 'unknown'})"
+                   for user, state in sorted(self.users.items()) if isinstance(state, dict) and state.get("tamper") is True]
+        tamper = {"name": name, "users": ", ".join(flagged)[:300]} if flagged else None
+        for kind, says, severity in ((ISSUE_SERVICE, problem, ir.IssueSeverity.ERROR),
+                                     (ISSUE_ADMIN, admins, ir.IssueSeverity.WARNING),
+                                     (ISSUE_TAMPER, tamper, ir.IssueSeverity.WARNING)):
+            if self._attention.get(kind, False) == says:
+                continue
+            self._attention[kind] = says
+            if says is None:
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id(kind, self.entry.entry_id))
+            else:
+                ir.async_create_issue(self.hass, DOMAIN, issue_id(kind, self.entry.entry_id), is_fixable=False,
+                                      severity=severity, translation_key=kind, translation_placeholders=says)
 
     # -- WebSocket ------------------------------------------------------------------------
     async def _ws_loop(self) -> None:
@@ -627,7 +680,7 @@ class PcmoleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             if isinstance(data.get("pc"), dict):
                 self.pc = data["pc"]
             if isinstance(data.get("users"), dict):
-                self.users = data["users"]
+                self.users = merge_users(self.users, data)
             if not self.ws_connected:
                 _LOGGER.debug("connected to %s", self.pc_name)
             self.ws_connected = True
@@ -636,6 +689,7 @@ class PcmoleCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             self._check_unknown_users()
             self._check_catalog_changed()
             self._save_usage()
+            self._check_attention()
         elif kind == "entities":
             if not from_pc_link(data):
                 self._apply_catalog(data)

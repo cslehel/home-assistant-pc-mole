@@ -18,18 +18,63 @@ jobs:
   service:
     name: PC Mole service (pure-Python tests)
     runs-on: ubuntu-latest
-    # takes about 2 minutes; a hanging test would otherwise run into GitHub's 6-hour limit
-    timeout-minutes: 15
+    # takes a few minutes; a hanging test would otherwise run into GitHub's 6-hour limit
+    timeout-minutes: 30
     strategy:
+      fail-fast: false
       matrix:
-        python-version: ["3.11", "3.13"]
+        # the oldest Python the project supports (pyproject.toml: requires-python), one in between
+        # and the newest; 3.12 - what the standalone build ships - runs in the Windows job below
+        python-version: ["3.11", "3.13", "3.14"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:
           python-version: ${{ matrix.python-version }}
       - run: pip install -r requirements-dev.txt
+      - if: ${{ matrix.python-version != '3.13' }}
+        run: pytest -q
+      # One of them with coverage: the report shows what the tests leave out.  There is no threshold.
+      - if: ${{ matrix.python-version == '3.13' }}
+        run: pytest -q --cov --cov-report=term --cov-report=xml --cov-report=html
+      - if: ${{ matrix.python-version == '3.13' }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: coverage
+          path: |
+            coverage.xml
+            htmlcov/
+          retention-days: 30
+
+  service-windows:
+    name: PC Mole service (Windows)
+    # The tests that only run on Windows - the handshake over real sockets, the exclusive listeners,
+    # signatures and catalogs read with PowerShell, junctions and hard links in a data folder, the
+    # tray icon - ran on nobody's machine but the developer's.  Python 3.12: what the standalone
+    # build ships (build.yml).
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r requirements-dev.txt -r requirements-windows.txt
       - run: pytest -q
+
+  lint:
+    name: Static checks (ruff, mypy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements-dev.txt
+      # what is checked, and what is not yet, is in pyproject.toml ([tool.ruff], [tool.mypy])
+      - run: ruff check .
+      - run: mypy
 
   integration:
     name: Home Assistant integration (${{ matrix.name }})

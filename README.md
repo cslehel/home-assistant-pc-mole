@@ -66,7 +66,11 @@ everybody sees their own figures. See [docs/WORKPLACE.md](docs/WORKPLACE.md).
   approves or denies from Home Assistant, for example from a phone
   notification.
 - **Profiles**: named sets of limits, allowed hours and bedtimes ("holiday",
-  "exams") to switch between from Home Assistant, per child or for everyone.
+  "exams") to switch between from Home Assistant, per child or for everyone -
+  or by the calendar (`profile_schedule`: the holidays, the weekends).
+- **A pause that ends by itself**: "off until dinner is over" - access is
+  paused for some minutes or until a time, and comes back without anybody
+  having to remember.
 - **Weekly summary**: last week's total, minutes per day, top apps, games and
   websites, and how often time ran out.
 - **Parent PIN**: Home Assistant can only *loosen* limits after the PIN was
@@ -151,7 +155,12 @@ minutes and bedtime extensions included). The service also has a
 
 ### Tray icon
 Each logged-in user gets a system-tray icon showing the connection state and
-time left today, with tray balloon warnings. See
+time left today, with tray balloon warnings. From it a child opens **My time**
+- a page with what is left today and this week, the day's open hours, the rules
+with their limits, and *why something was closed* - asks for more time, or types
+a **code** a parent read out from an authenticator app when Home Assistant
+cannot be reached. Everything a child is shown is available in English,
+Hungarian, German, French and Spanish, or in a family's own words. See
 [docs/TRAY.md](docs/TRAY.md).
 
 ### Tamper resistance
@@ -165,7 +174,12 @@ is in the Administrators group, which would let it stop PC Mole. The
 local API can be closed to the other users of the PC with a read-only token,
 kept apart from configuration changes with an admin token and served over
 HTTPS, and a code-signed copy only updates itself to a newer release signed by
-the same publisher. See
+the same publisher. With `agent.required` a seat whose agent is kept away is
+locked instead of staying usable. The service backs its database up every day
+and restores it when it is found corrupt, ends and restarts itself when its
+main loop hangs, and tells Home Assistant - as a repair with what to do - when
+`config.yaml` stops loading, a monitored account is an administrator or
+tampering is suspected. See
 [docs/SECURITY.md](docs/SECURITY.md).
 
 ---

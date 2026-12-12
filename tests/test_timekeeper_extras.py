@@ -104,7 +104,7 @@ def test_no_rollover_when_yesterday_was_fully_used_or_disabled():
 def test_rollover_chains_only_through_stored_values():
     tk, store, cfg = make_tk(ROLLOVER)
     # day 1 unused fully -> day 2 gets 20; day 2 unused -> day 3 gets min(60+20-0, cap) = 20 (cap holds)
-    d1, d2, d3 = date(2026, 9, 26), date(2026, 9, 27), date(2026, 9, 28)
+    d2, d3 = date(2026, 9, 27), date(2026, 9, 28)
     assert tk.rollover_seconds("kevin", d2) == 20 * 60
     assert tk.rollover_seconds("kevin", d3) == 20 * 60
 

@@ -17,7 +17,7 @@ import socket
 import sys
 import traceback
 
-from .config import Config, data_dir, default_config_path
+from .config import data_dir, default_config_path
 from .logsetup import setup_logging
 from .runtime import cli_name, service_binary
 

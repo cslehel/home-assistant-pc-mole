@@ -28,14 +28,18 @@ from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
 from .config import NORMAL_PROFILE, RewardConfig, TimeLimitsConfig, UserPolicy
+from .messages import Messages
 from .models import SessionInfo
 from .store import Store
-from .util import NO_LIMIT, Window, clamp, human_minutes, window_status, windows_cover
+from .util import NO_LIMIT, Window, clamp, window_status, windows_cover
 
 log = logging.getLogger(__name__)
 
 SETTING_LIMIT_ENABLED = "limit_enabled"
 SETTING_BLOCKED = "blocked"
+SETTING_BLOCKED_UNTIL = "blocked_until"         # when a pause ends by itself (a timestamp; absent: until somebody ends it)
+SETTING_PROFILE_SCHEDULED = "profile_scheduled"   # the profile time_limits.profile_schedule last asked for ("": normal)
+MAX_PAUSE_MINUTES = 31 * 1440                   # the longest pause with an end of its own
 SETTING_WEEKDAY_LIMIT = "weekday_limit"
 SETTING_WEEKEND_LIMIT = "weekend_limit"
 SETTING_WEEKLY_LIMIT = "weekly_limit"
@@ -60,6 +64,18 @@ FOCUS_TRUST_SECONDS = 600.0    # ... and, once it stopped doing so, again only a
 STATUS_FAILURES_OUT_OF_TIME = 3   # a user whose status could never be worked out is out of time after this many ticks
 MAX_AUTO_POLICIES = 200        # default policies built on demand for unlisted users (manage_unknown_users)
 LIMIT_SCOPES = ("today", "weekday", "weekend", "weekly")
+# What a figure that comes through the API may be - the entities send nothing else, a script
+# that talks to the API directly might: a day for daily figures, a week for weekly ones.
+MAX_DAY_MINUTES = 1440
+MAX_WEEK_MINUTES = 7 * 1440
+
+
+def bounded_minutes(minutes: float, low: float, high: float) -> float:
+    """``minutes`` within ``low..high``; ``ValueError`` for what is no finite number (nan, inf)."""
+    value = float(minutes)
+    if not math.isfinite(value):
+        raise ValueError("minutes is not a finite number")
+    return clamp(value, low, high)
 # the limiting factors more minutes can lift (the others: hours, bedtime, manual, error)
 BONUS_FACTORS = ("daily", "weekly")
 
@@ -109,7 +125,7 @@ def external_week_key(week_start: date) -> str:
 
 @dataclass
 class Action:
-    kind: str  # warn | logoff | lock | shutdown | block | unblock
+    kind: str  # warn | logoff | lock | shutdown | block | unblock | profile (switched by the schedule: reason)
     user: str
     sessions: list[int] = field(default_factory=list)
     title: str = ""
@@ -268,6 +284,7 @@ class TimeKeeper:
         self.store = store
         self._policies: dict[str, UserPolicy] = {p.key: p for p in cfg.users}
         self._build_default_policy = build_default_policy
+        self.messages = Messages()   # the texts the user sees (the orchestrator hands over the configured ones)
         self._runtime: dict[str, _Runtime] = {}
         self._auto_policies: set[str] = set()   # keys in _policies that were built from default_policy
         self.external_usage: Optional[ExternalUsage] = None
@@ -301,6 +318,11 @@ class TimeKeeper:
             self._build_default_policy = build_default_policy
         if self.store.get_setting(Store.GLOBAL, SETTING_GLOBAL_ENABLED) is None:
             self.global_enabled = bool(cfg.enabled)
+
+    def reload_stored(self) -> None:
+        """Read again what is kept in the store (the database was opened after a start without it)."""
+        stored = self.store.get_setting(Store.GLOBAL, SETTING_GLOBAL_ENABLED)
+        self.global_enabled = bool(self.cfg.enabled if stored is None else stored)
 
     # -- policies -------------------------------------------------------------
     def policy_for(self, user: str, create: bool = True) -> Optional[UserPolicy]:
@@ -340,6 +362,36 @@ class TimeKeeper:
         survives restarts and reloads; a name that no longer exists counts as None."""
         name = self.store.get_setting(user, SETTING_PROFILE)
         return name if isinstance(name, str) and name in self.profile_names(user) else None
+
+    def scheduled_profile(self, user: str, day: date) -> Optional[str]:
+        """The profile ``profile_schedule`` names for ``day`` (None: the normal policy, or no
+        schedule).  Dates come before days of the week: "holiday from 21 December" wins over
+        "school on weekdays"."""
+        policy = self._base_policy(user)
+        if policy is None or policy.unlimited or not policy.profile_schedule:
+            return None
+        for dated in (True, False):
+            for span in policy.profile_schedule:
+                if span.dated == dated and span.covers(day) and span.profile in policy.profiles:
+                    return span.profile
+        return None
+
+    def follow_profile_schedule(self, user: str, day: date) -> Optional[str]:
+        """Switch ``user`` to the profile the schedule names for ``day`` - when what the schedule
+        asks for *changed* (the holidays began or ended).  In between a profile chosen by hand
+        stays.  Returns the profile in force when it was switched ("normal" included), else None."""
+        policy = self._base_policy(user)
+        if policy is None or policy.unlimited or not policy.profile_schedule:
+            return None
+        wanted = self.scheduled_profile(user, day) or ""
+        if self.store.get_setting(user, SETTING_PROFILE_SCHEDULED) == wanted:
+            return None
+        self.store.set_setting(user, SETTING_PROFILE_SCHEDULED, wanted)
+        if (self.active_profile(user) or "") == wanted:
+            return None
+        self.set_profile(user, wanted or None)
+        log.info("profile of %s: %s (profile_schedule)", user, wanted or NORMAL_PROFILE)
+        return wanted or NORMAL_PROFILE
 
     def set_profile(self, user: str, name: Optional[str]) -> None:
         """Switch ``user`` to a profile; ``None`` or "normal" returns to the normal policy.
@@ -440,13 +492,52 @@ class TimeKeeper:
         self.store.set_setting(user, SETTING_LIMIT_ENABLED, bool(enabled))
         self.store.log_event(user, "limit_enabled", str(bool(enabled)))
 
-    def manually_blocked(self, user: str) -> bool:
-        return bool(self.store.get_setting(user, SETTING_BLOCKED, False))
+    def manually_blocked(self, user: str, now_ts: Optional[float] = None) -> bool:
+        """Is access paused?  A pause with an end (``set_manually_blocked(..., until=)``) is
+        over - and cleared - once that moment has come."""
+        if not self.store.get_setting(user, SETTING_BLOCKED, False):
+            return False
+        until = self._stored_time(user, SETTING_BLOCKED_UNTIL)
+        if until is None:
+            return True
+        if now_ts is None:
+            now = self._clock_now()
+            now_ts = now.timestamp() if now is not None else time.time()
+        if now_ts < until:
+            return True
+        try:
+            self.store.set_setting(user, SETTING_BLOCKED, False)
+            self.store.delete_setting(user, SETTING_BLOCKED_UNTIL)
+            self.store.log_event(user, "manual_block", "False (the pause was over)")
+        except Exception:  # noqa: BLE001 - over all the same; cleared at the next look
+            log.debug("could not clear the pause of %s that is over", user, exc_info=True)
+        return False
 
-    def set_manually_blocked(self, user: str, blocked: bool) -> None:
+    def blocked_until(self, user: str) -> Optional[float]:
+        """When the pause in force ends by itself (a timestamp); None: no pause, or one without an end."""
+        if not self.store.get_setting(user, SETTING_BLOCKED, False):
+            return None
+        return self._stored_time(user, SETTING_BLOCKED_UNTIL)
+
+    def is_loosening_pause(self, user: str, until: Optional[float]) -> bool:
+        """Would pausing ``user`` until ``until`` end a pause that is in force sooner than it
+        would end now?  (A pause without an end made into one with an end, or an earlier end.)"""
+        if not self.manually_blocked(user):
+            return False
+        current = self.blocked_until(user)
+        return until is not None and (current is None or until < current)
+
+    def set_manually_blocked(self, user: str, blocked: bool, until: Optional[float] = None) -> None:
+        """Pause the user's access, or end the pause.  ``until`` (a timestamp): the pause ends
+        by itself then - "off until dinner is over" without somebody remembering to end it."""
         was_blocked = self.manually_blocked(user)
         self.store.set_setting(user, SETTING_BLOCKED, bool(blocked))
-        self.store.log_event(user, "manual_block", str(bool(blocked)))
+        if blocked and until is not None:
+            self.store.set_setting(user, SETTING_BLOCKED_UNTIL, float(until))
+        else:
+            self.store.delete_setting(user, SETTING_BLOCKED_UNTIL)
+        self.store.log_event(user, "manual_block", str(bool(blocked)) + (
+            f" until {datetime.fromtimestamp(until).isoformat(timespec='minutes')}" if blocked and until is not None else ""))
         if was_blocked and not blocked:
             self._reset_after_grant(user)
 
@@ -494,9 +585,10 @@ class TimeKeeper:
     def add_bonus_minutes(self, user: str, day: date, minutes: float, reason: str = "") -> int:
         """Add to this PC's bonus for ``day``; returns this PC's new total in seconds."""
         before = self.local_bonus_seconds(user, day)
-        total = before + int(round(minutes * 60))
+        minutes = bounded_minutes(minutes, -MAX_DAY_MINUTES, MAX_DAY_MINUTES)
+        total = int(clamp(before + int(round(minutes * 60)), -MAX_DAY_MINUTES * 60, MAX_DAY_MINUTES * 60))
         self.store.set_setting(user, bonus_key(day), total)
-        self.store.log_event(user, "bonus", f"{minutes:+} min -> {total // 60} min" + (f" ({reason})" if reason else ""))
+        self.store.log_event(user, "bonus", f"{minutes:+g} min -> {total // 60} min" + (f" ({reason})" if reason else ""))
         if total > before:
             self._reset_after_grant(user)
         return total
@@ -504,9 +596,10 @@ class TimeKeeper:
     def set_bonus_minutes(self, user: str, day: date, minutes: float) -> None:
         """Set this PC's bonus for ``day`` (what other PCs granted is not touched)."""
         before = self.local_bonus_seconds(user, day)
+        minutes = bounded_minutes(minutes, -MAX_DAY_MINUTES, MAX_DAY_MINUTES)
         total = int(round(minutes * 60))
         self.store.set_setting(user, bonus_key(day), total)
-        self.store.log_event(user, "bonus_set", f"{minutes} min")
+        self.store.log_event(user, "bonus_set", f"{minutes:g} min")
         if total > before:
             self._reset_after_grant(user)
 
@@ -519,7 +612,7 @@ class TimeKeeper:
     # * ``None`` - remove the override: the configured limit applies again.
     @staticmethod
     def _override_value(minutes: int) -> int:
-        return NO_LIMIT if int(minutes) < 0 else int(minutes)
+        return NO_LIMIT if minutes < 0 else int(min(minutes, MAX_DAY_MINUTES))
 
     def set_limit_today(self, user: str, day: date, minutes: Optional[int]) -> None:
         """Override the daily limit for ``day`` only: minutes, ``NO_LIMIT`` (no limit
@@ -558,7 +651,7 @@ class TimeKeeper:
         if minutes is None:
             self.store.delete_setting(user, SETTING_WEEKLY_LIMIT)
         else:
-            self.store.set_setting(user, SETTING_WEEKLY_LIMIT, max(0, int(minutes)))
+            self.store.set_setting(user, SETTING_WEEKLY_LIMIT, int(clamp(minutes, 0, MAX_WEEK_MINUTES)))
         self.store.log_event(user, "weekly_limit", str(minutes))
         if _unlimited(self.weekly_limit_minutes(user)) > _unlimited(before):
             self._reset_after_grant(user)
@@ -619,8 +712,9 @@ class TimeKeeper:
 
     def set_bedtime_extension(self, user: str, day: date, minutes: int, now: Optional[datetime] = None) -> None:
         before = self.local_bedtime_extension_minutes(user, day)
-        self.store.set_setting(user, bedtime_ext_key(day), int(max(0, minutes)))
-        self.store.log_event(user, "bedtime_extension", f"{int(minutes)} min")
+        minutes = int(bounded_minutes(minutes, 0, MAX_DAY_MINUTES))
+        self.store.set_setting(user, bedtime_ext_key(day), minutes)
+        self.store.log_event(user, "bedtime_extension", f"{minutes} min")
         if self.local_bedtime_extension_minutes(user, day) > before:
             self._reset_after_grant(user, now)
 
@@ -805,9 +899,11 @@ class TimeKeeper:
 
     def earn_minutes(self, user: str, day: date, minutes: float, reason: str = "") -> int:
         """Grant minutes for something done (a chore, homework...)."""
+        minutes = bounded_minutes(minutes, -MAX_DAY_MINUTES, MAX_DAY_MINUTES)
         total = self.add_bonus_minutes(user, day, minutes, reason=reason or "earned")
-        self.store.set_setting(user, earned_key(day), self.earned_seconds(user, day) + int(round(minutes * 60)))
-        self.store.log_event(user, "earned", f"{minutes} min" + (f" ({reason})" if reason else ""))
+        earned = clamp(self.earned_seconds(user, day) + int(round(minutes * 60)), -MAX_DAY_MINUTES * 60, MAX_DAY_MINUTES * 60)
+        self.store.set_setting(user, earned_key(day), int(earned))
+        self.store.log_event(user, "earned", f"{minutes:g} min" + (f" ({reason})" if reason else ""))
         return total
 
     def claim_reward(self, user: str, reward: RewardConfig, day: date) -> tuple[bool, str]:
@@ -826,9 +922,10 @@ class TimeKeeper:
         (and a parent PIN entry for a bonus that cannot help would do just that).  The grant
         itself is stored all the same; it counts once the hours or bedtime allow it.
 
-        The verdict is the status *after* the grant: no longer out of time, or out of time
-        on the daily or weekly budget (what minutes can lift) - "hours", "bedtime",
-        "manual" or a status that cannot be worked out ("error") keep the countdown going.
+        The verdict is the status *after* the grant: only a user who is no longer out of time
+        gets a new countdown.  "hours", "bedtime", "manual" or a status that cannot be worked
+        out ("error") keep it going, and so does a grant that was not enough (still out of
+        time on the daily or weekly budget).
         ``now`` defaults to the clock (:attr:`clock`) or the moment of the last tick."""
         rt = self._runtime.get(user.lower())
         if not rt:
@@ -841,8 +938,10 @@ class TimeKeeper:
             except Exception:  # noqa: BLE001 - cannot tell: the countdown goes on (fails closed)
                 log.debug("status of %s after a grant could not be worked out", user, exc_info=True)
                 return
-            if st.out_of_time and st.limiting_factor not in BONUS_FACTORS:
-                log.info("grant for %s stored; the grace period goes on (%s keeps the user off)",
+            if st.out_of_time:
+                # by the hours, bedtime or a pause (minutes cannot help) - or on the daily or
+                # weekly budget, when the grant was not enough: the countdown goes on either way
+                log.info("grant for %s stored; the grace period goes on (still out of time: %s)",
                          user, st.limiting_factor)
                 return
         rt.grace_started = None
@@ -1052,7 +1151,7 @@ class TimeKeeper:
         # focus only pauses the budget while an agent vouches for what is on screen (see tick)
         focus_pauses = bool(focus_active and not policy.focus.counts_toward_limit and not (rt and rt.focus_agentless))
         # verdict --------------------------------------------------------------------
-        manual = self.manually_blocked(key)
+        manual = self.manually_blocked(key, now.timestamp())
         limit_on = self.limit_enabled(key)
         enforcing = self.global_enabled and limit_on
         factor: Optional[str] = None
@@ -1264,6 +1363,11 @@ class TimeKeeper:
             # Not listed and not managed: still keep "time used" statistics.
             self._accrue_unmanaged(user, sessions, now_ts, today)
             return actions
+        if not policy.unlimited and (self._base_policy(user) or policy).profile_schedule:
+            switched = self.follow_profile_schedule(user, today)
+            if switched is not None:
+                policy = self.policy_for(user) or policy
+                actions.append(Action("profile", user, reason=switched))
         rt = self._runtime.get(user)
         if rt is None:
             rt = _Runtime(day=today)
@@ -1341,14 +1445,13 @@ class TimeKeeper:
             if fresh:
                 rt.warned |= applicable
                 minutes_left = max(1, math.ceil(eff / 60))
-                reason, verb = self._warn_reason(st, eff)
-                plural = "s" if minutes_left != 1 else ""
+                factor = self._factor_for(st, eff)
                 actions.append(
                     Action(
                         "warn", user, [s.session_id for s in counting],
-                        title=f"{minutes_left} minute{plural} left",
-                        message=f"{reason} {verb} in about {minutes_left} minute{plural}. Please save your work.",
-                        minutes_left=minutes_left, level="warning", reason=self._factor_for(st, eff),
+                        title=self.messages("warn_title", n=minutes_left),
+                        message=self.messages("warn_" + factor, n=minutes_left),
+                        minutes_left=minutes_left, level="warning", reason=factor,
                     )
                 )
         return actions
@@ -1364,19 +1467,10 @@ class TimeKeeper:
             return "bedtime"
         return "hours"
 
-    def _warn_reason(self, st: TimeStatus, eff: float) -> tuple[str, str]:
-        factor = self._factor_for(st, eff)
-        return {
-            "daily": ("Your computer time", "ends"),
-            "weekly": ("Your computer time for this week", "ends"),
-            "bedtime": ("Bedtime", "is"),
-            "hours": ("Your allowed hours", "end"),
-        }[factor]
-
-    @staticmethod
-    def _grace_title(st: TimeStatus) -> str:
-        return {"bedtime": "Bedtime", "hours": "Outside allowed hours", "manual": "Access paused",
-                "weekly": "Weekly time is up"}.get(st.limiting_factor or "", "Time is up")
+    def _grace_title(self, st: TimeStatus) -> str:
+        key = {"bedtime": "title_bedtime", "hours": "title_hours", "manual": "title_manual",
+               "weekly": "title_weekly"}.get(st.limiting_factor or "", "title_time_up")
+        return self.messages(key)
 
     def _accrue_unmanaged(self, user: str, sessions: list[SessionInfo], now_ts: float, today: date) -> None:
         rt = self._runtime.get(user)
@@ -1388,21 +1482,21 @@ class TimeKeeper:
             self.store.add_usage(user, today, active=dt)
 
     def _grace_message(self, policy: UserPolicy, st: TimeStatus) -> str:
-        what = {"logoff": "logged off", "lock": "locked", "shutdown": "shut down"}[policy.action]
+        text = self.messages
         factor = st.limiting_factor
         if factor == "manual":
-            why = "Your computer access has been paused."
+            why = text("grace_why_manual")
         elif factor == "daily":
-            why = f"You have used your computer time for today ({human_minutes(st.used_seconds)})."
+            why = text("grace_why_daily", used=text.duration(st.used_seconds))
         elif factor == "weekly":
-            why = f"You have used your computer time for this week ({human_minutes(st.weekly_used_seconds)})."
+            why = text("grace_why_weekly", used=text.duration(st.weekly_used_seconds))
         elif factor == "bedtime":
-            why = "It is bedtime."
+            why = text("grace_why_bedtime")
         elif factor == "error":
-            why = "Your remaining computer time cannot be worked out right now."
+            why = text("grace_why_error")
         else:
-            why = "You are outside your allowed computer hours."
-        return f"{why} You will be {what} in {policy.grace_seconds} seconds. Save your work now."
+            why = text("grace_why_hours")
+        return text("grace_" + policy.action, why=why, seconds=policy.grace_seconds)
 
     def _enforcement(self, policy: UserPolicy, user: str, sessions: list[int], st: TimeStatus,
                      record: bool = True) -> Action:
@@ -1410,7 +1504,7 @@ class TimeKeeper:
             self.store.log_event(user, policy.action,
                                  f"used={int(st.used_seconds)}s limit={st.limit_minutes} reason={st.limiting_factor}")
         title = self._grace_title(st)
-        return Action(policy.action, user, sessions, title=title, message="Your computer time is over.",
+        return Action(policy.action, user, sessions, title=title, message=self.messages("time_over"),
                       level="critical", reason=st.limiting_factor or "")
 
     def reset_runtime(self, user: str) -> None:

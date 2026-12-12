@@ -13,6 +13,10 @@ def setup_logging(path: str, level: str = "INFO", filename: str = "pcmole.log", 
     root.setLevel(getattr(logging, str(level).upper(), logging.INFO))
     for handler in list(root.handlers):
         root.removeHandler(handler)
+        try:
+            handler.close()   # lets go of the log file: a later rollover must be able to rename it
+        except Exception:  # noqa: BLE001 - a handler that cannot be closed is still gone from the logger
+            pass
     fmt = logging.Formatter("%(asctime)s %(levelname)-7s %(name)s: %(message)s")
     try:
         os.makedirs(path, exist_ok=True)

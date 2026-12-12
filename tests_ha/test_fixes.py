@@ -27,7 +27,7 @@ from custom_components.pcmole.api import (
     normalize_fingerprint,
     split_address,
 )
-from custom_components.pcmole.const import DOMAIN, EVENT_TYPE, ROLLUP_UNIQUE_PREFIX
+from custom_components.pcmole.const import DOMAIN, EVENT_TYPE
 from custom_components.pcmole.diagnostics import async_get_config_entry_diagnostics
 from custom_components.pcmole.rollup import build_rollup, get_hub
 
@@ -654,7 +654,7 @@ async def test_client_https_fingerprint_and_auth_probe() -> None:
 
     session = _Session({"/api/auth": _Response(200, b'{"ok": true, "writable": true, "admin": false}')})
     client = PcmoleClient(session, "192.168.1.50", 47392, "secret", True, "AB:" * 31 + "AB")  # type: ignore[arg-type]
-    assert client.base_url == "https://192.168.1.50:47392" and client.ws_url == "wss://192.168.1.50:47392/api/ws"
+    assert client.base_url == "https://192.168.1.50:47392" and client.ws_url == "wss://192.168.1.50:47392/api/ws?delta=1"
     assert await client.check_write_auth() == {"writable": True, "admin": False, "config_edit": False}
     method, url, kwargs = session.calls[-1]
     assert url == "https://192.168.1.50:47392/api/auth" and isinstance(kwargs["ssl"], aiohttp.Fingerprint)
@@ -799,7 +799,8 @@ def test_strings_cover_actions_triggers_and_repairs() -> None:
         assert set(spec["fields"]) == set(strings["services"][name]["fields"]), name
     assert ALL_PCS_ACTIONS <= set(SERVICES)
     assert set(strings["device_automation"]["trigger_type"]) == set(USER_TRIGGERS) | set(PC_TRIGGERS)
-    assert set(strings["issues"]) == {"wrong_pc", "pc_moved"}
+    # the two that are fixed from Home Assistant, and the three that say what to do on the PC
+    assert set(strings["issues"]) == {"wrong_pc", "pc_moved", "service_problem", "admin_account", "tamper"}
     for key in ("invalid_host", "invalid_fingerprint", "tls_error", "wrong_device", "invalid_auth", "cannot_connect"):
         assert key in strings["config"]["error"] and key in strings["issues"]["pc_moved"]["fix_flow"]["error"]
     for step in ("user", "reconfigure"):

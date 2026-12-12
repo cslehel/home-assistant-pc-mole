@@ -37,6 +37,8 @@ class ActivityClassifier:
             except re.error as exc:  # Config.load rejects these; never let one stop the service
                 log.error("activity.game_title_patterns: ignoring the invalid pattern %r (%s)", pattern, exc)
         self.site_categories = dict(cfg.site_categories)
+        # longest first, once: site_category() is asked for every window on every tick
+        self._site_suffixes = sorted(self.site_categories.items(), key=lambda kv: -len(kv[0]))
 
     # -- helpers ------------------------------------------------------------
     def is_browser(self, name: str) -> bool:
@@ -71,7 +73,7 @@ class ActivityClassifier:
             if d in self.site_categories:
                 return self.site_categories[d]
             # the longest matching suffix wins, whatever the order in the configuration
-            for pattern, category in sorted(self.site_categories.items(), key=lambda kv: -len(kv[0])):
+            for pattern, category in self._site_suffixes:
                 if d.endswith("." + pattern):
                     return category
         return "browsing"
@@ -106,11 +108,18 @@ class ActivityClassifier:
         name = fg.name.lower()
         if self.is_browser(name):
             domain = report.domain
+            # With url_method: uia a domain that comes without an address (and without the host
+            # the agent sends with it) was read from the window title - the address bar was not
+            # read yet, or UI Automation is resting.  (With url_method: title it always is; that
+            # is the documented limit of that method.)
+            guessed = bool(domain and not report.url and not report.host and not report.site_unknown
+                           and self.cfg.url_method == "uia")
             # a page whose address could not be read is still a page: its time counts as browsing
             return Activity(
                 category=self.site_category(domain, report.url), app=name, exe=fg.exe or None,
                 title=fg.title or None, domain=domain, url=report.url,
                 site_unknown=bool(report.site_unknown), app_id=report.app_id if report.site_unknown else None,
+                browser=True, site_guessed=guessed,
             )
         if self.is_game(fg):
             return Activity(category="gaming", app=name, exe=fg.exe or None, title=fg.title or None)

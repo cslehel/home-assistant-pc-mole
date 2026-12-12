@@ -139,7 +139,7 @@ def test_query_token_and_read_only_without_configured_token():
     srv2 = ApiServer(ApiConfig(enabled=True, host="127.0.0.1", port=0, token="tok"), backend)
     srv2.start()
     try:
-        status, body = call(srv2, "POST", f"/api/command?token=tok", {"action": "x"})
+        status, body = call(srv2, "POST", "/api/command?token=tok", {"action": "x"})
         assert status == 200 and body["ok"]
     finally:
         srv2.stop()

@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 _IS_WIN = sys.platform == "win32"
 
 _BROWSER_SUFFIXES = [
-    " - Google Chrome", " - Microsoft​ Edge", " - Microsoft Edge", " — Mozilla Firefox", " - Mozilla Firefox",
+    " - Google Chrome", " - Microsoft\u200b Edge", " - Microsoft Edge", " — Mozilla Firefox", " - Mozilla Firefox",
     " - Brave", " - Opera", " - Vivaldi", " - Chromium", " – Mozilla Firefox",
 ]
 _SITE_SUFFIXES = {

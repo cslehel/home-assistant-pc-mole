@@ -120,7 +120,7 @@ def test_new_sections_and_user_fields_parse():
           Minecraft: 'C:\\Games\\Minecraft.exe'
         windows_update: {enabled: true, allow_install: true}
         screenshots: {enabled: true, users: [Kevin], format: png}
-        api: {enabled: true, host: 0.0.0.0, token: abc}
+        api: {enabled: true, host: 0.0.0.0, token: abc-abc-abc-abc}
         fleet: {enabled: false}
         telemetry: {top_processes: 5, usb_devices: true, printers: true}
     """)
@@ -138,7 +138,7 @@ def test_new_sections_and_user_fields_parse():
     assert p.rewards[0].daily_max == 2
     assert cfg.apps[0].slug == "minecraft" and cfg.apps[0].process_name == "minecraft.exe"
     assert cfg.windows_update.allow_install and cfg.screenshots.users == ["kevin"] and cfg.screenshots.format == "png"
-    assert cfg.api.token == "abc" and not cfg.fleet.enabled and cfg.telemetry.top_processes == 5
+    assert cfg.api.token == "abc-abc-abc-abc" and not cfg.fleet.enabled and cfg.telemetry.top_processes == 5
     # unknown user with manage_unknown_users inherits shared rules/rewards/breaks
     cfg.time_limits.manage_unknown_users = True
     unknown = cfg.build_default_policy("guest")
@@ -165,7 +165,7 @@ def test_invalid_new_sections_rejected():
 
 
 def test_api_switches():
-    cfg = load("api: {enabled: true, host: 0.0.0.0, token: t, advertise: false}")
+    cfg = load("api: {enabled: true, host: 0.0.0.0, token: a-token-of-its-own, advertise: false}")
     assert cfg.api.enabled and cfg.api.advertise is False
     assert load("api: {enabled: true}").api.advertise is True
     with pytest.raises(ConfigError):

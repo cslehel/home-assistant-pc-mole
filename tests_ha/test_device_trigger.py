@@ -8,7 +8,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_get_device_automations, async_mock_service
 
-from custom_components.pcmole.const import DOMAIN, EVENT_TYPE
+from custom_components.pcmole.const import DOMAIN
 
 
 async def test_triggers_listed_and_fire(hass: HomeAssistant, fake_client, entry_data) -> None:

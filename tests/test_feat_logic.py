@@ -200,7 +200,7 @@ time_limits:
     - name: kid
       daily_limit_minutes: 1
       grace_seconds: 60
-      profiles: {same: {wake_time: "00:00"}, more: {daily_limit_minutes: 2}}
+      profiles: {same: {wake_time: "00:00"}, little: {daily_limit_minutes: 2}, more: {daily_limit_minutes: 20}}
 """)
     now = datetime(2026, 10, 13, 16, 0)
     store.add_usage("kid", now.date(), active=600)
@@ -210,6 +210,8 @@ time_limits:
     started = tk._runtime["kid"].grace_started
     tk.set_profile("kid", "same")                               # gives nothing: the countdown goes on
     assert tk._runtime["kid"].grace_started == started
+    tk.set_profile("kid", "little")                             # more, but not enough (ten minutes are used):
+    assert tk._runtime["kid"].grace_started == started          # still out of time, no new minute of grace (D-07)
     tk.set_profile("kid", "more")
     assert tk._runtime["kid"].grace_started is None
 

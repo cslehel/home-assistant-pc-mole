@@ -18,6 +18,7 @@ from typing import Any, Callable, Optional
 
 from .config import TelemetryConfig
 from .telemetry import Background
+from .statekeys import Pc
 
 log = logging.getLogger(__name__)
 
@@ -171,11 +172,11 @@ def _status_words(status: int, attributes: int) -> list[str]:
 def printers() -> dict[str, Any]:
     """{"printers": {name: {...}}, "printer_status": summary, "print_jobs": n}"""
     if not _IS_WIN:
-        return {"printers": {}, "printer_status": "unknown", "print_jobs": 0}
+        return {Pc.PRINTERS: {}, Pc.PRINTER_STATUS: "unknown", Pc.PRINT_JOBS: 0}
     try:
         import win32print  # type: ignore
     except ImportError:
-        return {"printers": {}, "printer_status": "unknown", "print_jobs": 0}
+        return {Pc.PRINTERS: {}, Pc.PRINTER_STATUS: "unknown", Pc.PRINT_JOBS: 0}
     result: dict[str, Any] = {}
     jobs_total = 0
     worst = "idle"
@@ -208,8 +209,8 @@ def printers() -> dict[str, Any]:
                 worst = state
     except Exception as exc:  # noqa: BLE001
         log.debug("EnumPrinters failed: %s", exc)
-        return {"printers": {}, "printer_status": "unknown", "print_jobs": 0}
-    return {"printers": result, "printer_status": worst if result else "none", "print_jobs": jobs_total}
+        return {Pc.PRINTERS: {}, Pc.PRINTER_STATUS: "unknown", Pc.PRINT_JOBS: 0}
+    return {Pc.PRINTERS: result, Pc.PRINTER_STATUS: worst if result else "none", Pc.PRINT_JOBS: jobs_total}
 
 
 class DeviceMonitor:
@@ -269,11 +270,11 @@ class DeviceMonitor:
                     if self._usb_seen and {d["instance_id"] for d in new} != {d["instance_id"] for d in self._usb}:
                         self._emit("usb_changed", {"count": len(new)})
                     self._usb, self._drives, self._usb_at, self._usb_seen = new, drives, now, True
-            snap["usb_devices"] = len([d for d in self._usb if not d["hub"]])
-            snap["usb_device_list"] = {"devices": self._usb, "hubs": len([d for d in self._usb if d["hub"]])}
+            snap[Pc.USB_DEVICES] = len([d for d in self._usb if not d["hub"]])
+            snap[Pc.USB_DEVICE_LIST] = {"devices": self._usb, "hubs": len([d for d in self._usb if d["hub"]])}
             # empty card-reader slots and optical drives without a disc are listed, not counted
-            snap["removable_drives"] = len([d for d in self._drives if d.get("media", True)])
-            snap["removable_drive_list"] = {"drives": self._drives}
+            snap[Pc.REMOVABLE_DRIVES] = len([d for d in self._drives if d.get("media", True)])
+            snap[Pc.REMOVABLE_DRIVE_LIST] = {"drives": self._drives}
         if self.cfg.printers:
             if now - self._printers_at >= self.cfg.printers_interval_seconds or not self._printers:
                 new = printers()

@@ -55,6 +55,13 @@ block:
   fields:
     device_id: *device
     user: *user
+    minutes:
+      example: 45
+      selector: {number: {min: 1, max: 44640, unit_of_measurement: min}}
+    until:
+      example: "18:30"
+      selector: {time: {}}
+    pin: *pin
 unblock:
   fields:
     device_id: *device

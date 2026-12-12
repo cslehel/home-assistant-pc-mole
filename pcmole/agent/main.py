@@ -54,6 +54,25 @@ _COMMANDS = {"notify", "lock", "run", "close", "volume", "mute", "display", "scr
 TRAY_TITLE = "Home Assistant PC Mole"
 
 
+def status_state(data: Any) -> str:
+    """The state of the tray icon for a status from the service: ok | warn | blocked | focus
+    (pure; unit-tested).  The service says which; an older one does not, and then it is told
+    from the figures and - as it used to be - from the words of its (English) text."""
+    if not isinstance(data, dict):
+        return "ok"
+    state = data.get("state")
+    if state in ("ok", "warn", "blocked", "focus"):
+        return state
+    text = str(data.get("text", "")).lower()
+    remaining = data.get("remaining_minutes")
+    number = isinstance(remaining, (int, float)) and not isinstance(remaining, bool)
+    if "paused" in text or "outside" in text or "bedtime" in text or (number and remaining <= 0):
+        return "blocked"
+    if data.get("focus"):
+        return "focus"
+    return "warn" if number and remaining <= 15 else "ok"
+
+
 def my_data_url_ok(url: Any) -> bool:
     """Is this a "My activity" link the agent may open (pure; unit-tested)?  Plain HTTP to
     this PC's loopback address and the page's path - nothing else is ever opened."""
@@ -368,11 +387,13 @@ class Agent:
         if self.workplace:
             self.tray: Optional[TrayIcon] = TrayIcon(
                 tooltip=f"{settings.get('device_name', 'PC')} - PC Mole: work activity is recorded",
-                on_open=self._show_status, on_my_data=self._request_my_data, workplace=True)
+                on_open=self._show_status, on_my_data=self._request_my_data, workplace=True,
+                labels=settings.get("labels"))
         else:
             self.tray = TrayIcon(tooltip=f"{settings.get('device_name', 'PC')} - Home Assistant PC Mole",
-                                 on_open=self._show_status,
-                                 on_time_request=self._request_time) if settings.get("tray_icon", True) else None
+                                 on_open=self._show_status, on_time_request=self._request_time,
+                                 on_my_data=self._request_my_data,   # "My time": the service says when it is offered
+                                 labels=settings.get("labels")) if settings.get("tray_icon", True) else None
         self._request_guard = RequestGuard()
         self._my_data_guard = RequestGuard()
         self._notice_pending = self.workplace and bool(self.notice)
@@ -593,7 +614,6 @@ class Agent:
         others = data.get("other_seats")
         if isinstance(others, int) and not isinstance(others, bool):
             self.presence.service_other_seats = max(0, others)
-        remaining = data.get("remaining_minutes")
         if self.tray is None:
             return
         if self.workplace:
@@ -606,15 +626,9 @@ class Agent:
             self.tray.update("recording" if data.get("recording") else "not_recording", detail=text)
             return
         self.tray.set_time_requests(data.get("time_requests"))   # absent or empty: the menu entry is not shown
-        if "paused" in text.lower() or "outside" in text.lower() or "bedtime" in text.lower() or (isinstance(remaining, (int, float)) and remaining <= 0):
-            state = "blocked"
-        elif data.get("focus"):
-            state = "focus"
-        elif isinstance(remaining, (int, float)) and remaining <= 15:
-            state = "warn"
-        else:
-            state = "ok"
-        self.tray.update(state, detail=text)
+        self.tray.set_my_data(data.get("my_time") is True)       # "My time": only when the service offers it
+        self.tray.set_closed(data.get("closed"))                 # "Why was it closed?"
+        self.tray.update(status_state(data), detail=text)
 
     def _show_status(self) -> None:
         if self.tray is None:
@@ -684,7 +698,7 @@ class Agent:
         url = msg.get("url")
         if not url:
             if self.tray is not None:
-                self.tray.notify(TRAY_TITLE, str(msg.get("error") or "\"My activity\" is not available.")[:255], "info")
+                self.tray.notify(TRAY_TITLE, str(msg.get("error") or "The page is not available.")[:255], "info")
             return
         if not my_data_url_ok(url):
             log.warning("refused to open a \"My activity\" link that is not one")

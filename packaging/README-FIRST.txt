@@ -24,9 +24,16 @@ UNINSTALL
     Settings and statistics stay in C:\ProgramData\PC Mole; to delete them too,
     run in PowerShell:  .\uninstall.ps1 -Purge
 
+AFTER EVERY EDIT OF config.yaml (from an administrator prompt)
+    "C:\Program Files\PC Mole\pcmole.exe" check-config
+    It says whether the file loads and lists what it is warned about. A setting
+    whose name is misspelt is ignored - a limit that is not there - and this is
+    the first place that says so. (Home Assistant shows the same list as
+    "Configuration warnings".)
+
 COMMANDS (from an administrator prompt)
     "C:\Program Files\PC Mole\pcmole.exe" help
-    "C:\Program Files\PC Mole\pcmole.exe" check-config
+    "C:\Program Files\PC Mole\pcmole.exe" diagnostics       (a zip for a problem report)
     "C:\Program Files\PC Mole\pcmole.exe" setup-api --show    (the token again)
     "C:\Program Files\PC Mole\pcmole.exe" selftest
 

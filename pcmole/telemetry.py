@@ -19,6 +19,7 @@ import psutil
 
 from .config import TelemetryConfig
 from .util import slugify
+from .statekeys import Pc
 
 log = logging.getLogger(__name__)
 
@@ -180,11 +181,11 @@ def group_processes(rows: list[tuple[int, str, float, float]], ncpu: int, n: int
     by_cpu = sorted(groups.values(), key=lambda x: x["cpu"], reverse=True)[:n]
     by_mem = sorted(groups.values(), key=lambda x: x["memory_mb"], reverse=True)[:n]
     return {
-        "top_processes": {"by_cpu": by_cpu, "cpu_count": ncpu},
-        "top_process": by_cpu[0]["name"] if by_cpu else None,
+        Pc.TOP_PROCESSES: {"by_cpu": by_cpu, "cpu_count": ncpu},
+        Pc.TOP_PROCESS: by_cpu[0]["name"] if by_cpu else None,
         "top_process_cpu": by_cpu[0]["cpu"] if by_cpu else None,
-        "top_memory_processes": {"by_memory": by_mem},
-        "top_memory_process": by_mem[0]["name"] if by_mem else None,
+        Pc.TOP_MEMORY_PROCESSES: {"by_memory": by_mem},
+        Pc.TOP_MEMORY_PROCESS: by_mem[0]["name"] if by_mem else None,
         "top_memory_process_mb": by_mem[0]["memory_mb"] if by_mem else None,
     }
 
@@ -276,7 +277,7 @@ class Telemetry:
                 st = stats.get(name)
                 if ipv4 and ipv4.startswith("127."):
                     continue
-                out.append({"name": name, "mac": mac, "ipv4": ipv4, "up": bool(st and st.isup),
+                out.append({"name": name, Pc.MAC: mac, "ipv4": ipv4, "up": bool(st and st.isup),
                             "broadcast": directed_broadcast(ipv4, netmask), "primary": False})
         except Exception as exc:  # noqa: BLE001
             log.debug("net_if_addrs failed: %s", exc)
@@ -294,19 +295,19 @@ class Telemetry:
         now = time.monotonic()
         snap: dict[str, Any] = {}
         try:
-            snap["cpu_percent"] = psutil.cpu_percent(interval=None)
+            snap[Pc.CPU_PERCENT] = psutil.cpu_percent(interval=None)
             freq = psutil.cpu_freq()
-            snap["cpu_freq_mhz"] = round(freq.current) if freq else None
+            snap[Pc.CPU_FREQ_MHZ] = round(freq.current) if freq else None
             snap["cpu_count"] = psutil.cpu_count()
         except Exception as exc:  # noqa: BLE001
             log.debug("cpu metrics failed: %s", exc)
         try:
             vm = psutil.virtual_memory()
-            snap["memory_percent"] = vm.percent
-            snap["memory_used_gb"] = round((vm.total - vm.available) / _GB, 2)
+            snap[Pc.MEMORY_PERCENT] = vm.percent
+            snap[Pc.MEMORY_USED_GB] = round((vm.total - vm.available) / _GB, 2)
             snap["memory_total_gb"] = round(vm.total / _GB, 2)
             sw = psutil.swap_memory()
-            snap["swap_percent"] = sw.percent
+            snap[Pc.SWAP_PERCENT] = sw.percent
         except Exception as exc:  # noqa: BLE001
             log.debug("memory metrics failed: %s", exc)
         if self.cfg.disks:
@@ -321,8 +322,8 @@ class Telemetry:
                         t0, last = self._last_disk_io
                         dt = max(now - t0, 0.001)
                         # totals drop when a disk / adapter disappears; a rate is never negative
-                        snap["disk_read_mbps"] = round(max(0, io.read_bytes - last.read_bytes) / dt / _MB, 2)
-                        snap["disk_write_mbps"] = round(max(0, io.write_bytes - last.write_bytes) / dt / _MB, 2)
+                        snap[Pc.DISK_READ_MBPS] = round(max(0, io.read_bytes - last.read_bytes) / dt / _MB, 2)
+                        snap[Pc.DISK_WRITE_MBPS] = round(max(0, io.write_bytes - last.write_bytes) / dt / _MB, 2)
                     self._last_disk_io = (now, io)
             except Exception as exc:  # noqa: BLE001
                 log.debug("disk io failed: %s", exc)
@@ -332,45 +333,45 @@ class Telemetry:
                 if self._last_net_io:
                     t0, last = self._last_net_io
                     dt = max(now - t0, 0.001)
-                    snap["net_rx_mbps"] = round(max(0, net.bytes_recv - last.bytes_recv) * 8 / dt / 1e6, 3)
-                    snap["net_tx_mbps"] = round(max(0, net.bytes_sent - last.bytes_sent) * 8 / dt / 1e6, 3)
+                    snap[Pc.NET_RX_MBPS] = round(max(0, net.bytes_recv - last.bytes_recv) * 8 / dt / 1e6, 3)
+                    snap[Pc.NET_TX_MBPS] = round(max(0, net.bytes_sent - last.bytes_sent) * 8 / dt / 1e6, 3)
                 self._last_net_io = (now, net)
             except Exception as exc:  # noqa: BLE001
                 log.debug("net io failed: %s", exc)
             ifaces = self.interfaces()
-            snap["interfaces"] = ifaces
+            snap[Pc.INTERFACES] = ifaces
             primary = next((i for i in ifaces if i.get("primary")), ifaces[0] if ifaces else None)
-            snap["mac"] = primary["mac"] if primary else None
-            snap["ip"] = primary["ipv4"] if primary else None
+            snap[Pc.MAC] = primary["mac"] if primary else None
+            snap[Pc.IP] = primary["ipv4"] if primary else None
             snap["broadcast"] = primary.get("broadcast") if primary else None   # where Wake-on-LAN is sent
         try:
             boot = self.boot_time()
-            snap["last_boot"] = datetime.fromtimestamp(boot, tz=timezone.utc).isoformat()
-            snap["uptime_hours"] = round((time.time() - boot) / 3600, 2)
+            snap[Pc.LAST_BOOT] = datetime.fromtimestamp(boot, tz=timezone.utc).isoformat()
+            snap[Pc.UPTIME_HOURS] = round((time.time() - boot) / 3600, 2)
         except Exception as exc:  # noqa: BLE001
             log.debug("boot_time failed: %s", exc)
         try:
-            snap["process_count"] = len(psutil.pids())
+            snap[Pc.PROCESS_COUNT] = len(psutil.pids())
         except Exception:  # noqa: BLE001
             pass
         if self.cfg.battery:
             try:
                 bat = psutil.sensors_battery()
                 if bat is not None:
-                    snap["battery_percent"] = round(bat.percent)
-                    snap["battery_plugged"] = bool(bat.power_plugged)
+                    snap[Pc.BATTERY_PERCENT] = round(bat.percent)
+                    snap[Pc.BATTERY_PLUGGED] = bool(bat.power_plugged)
             except Exception:  # noqa: BLE001
                 pass
         if self.cfg.gpu and self.gpu is not None:
             gpu = self._gpu.value()   # read on its own thread: counter queries can take a while
             if gpu:
-                snap["gpu_name"] = gpu.get("name")
-                snap["gpu_load"] = gpu.get("load")
-                snap["gpu_memory_percent"] = gpu.get("memory_percent")
+                snap[Pc.GPU_NAME] = gpu.get("name")
+                snap[Pc.GPU_LOAD] = gpu.get("load")
+                snap[Pc.GPU_MEMORY_PERCENT] = gpu.get("memory_percent")
                 snap["gpu_memory_used_mb"] = gpu.get("memory_used_mb")
                 snap["gpu_memory_total_mb"] = gpu.get("memory_total_mb")
-                snap["gpu_temperature"] = gpu.get("temperature")
-                snap["gpu_power"] = gpu.get("power")
+                snap[Pc.GPU_TEMPERATURE] = gpu.get("temperature")
+                snap[Pc.GPU_POWER] = gpu.get("power")
                 if gpu.get("gpus"):
                     snap["gpus"] = {"gpus": gpu["gpus"]}
         if self.cfg.top_processes > 0:

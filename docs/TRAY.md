@@ -13,12 +13,63 @@ a smaller footprint and less for antivirus to look at).
   - grey: not currently connected to the service.
 - **Tooltip / menu**: the current status line, e.g. "1 h 20 min left today",
   "No time limit", "Outside allowed hours", "Bedtime", "Computer access
-  paused", "Focus mode (40 min left)".
+  paused until 18:30", "Focus mode (40 min left)". When nothing is left it
+  says why: "Today's time is used up", "This week's time is used up" - and
+  "25 min left this week" when the week is what runs out first.
 - **Balloon notifications**: time-warning countdowns, the grace-period warning
   before logoff/lock, break reminders, "this app is not allowed / will be
   closed" notices from rules and focus mode, bonus-time confirmations, a note
   when a parent took a screenshot (`screenshots.notify_user`), and any message
   pushed from Home Assistant.
+
+## My time
+
+A user with a time limit finds **My time...** in the right-click menu. It opens a
+page in the browser with their own figures: what is left today and this week,
+the day as a bar (open, outside the hours, bedtime), when bedtime is, the
+programs and websites that have a limit of their own with what is used of it,
+what was closed lately and why, and the last seven days. The page is also where
+more time is asked for, and where a code is typed (below).
+
+It works like "My activity" of workplace mode: the page is served on
+`127.0.0.1` only, and the link the tray opens is made for the session it was
+asked from - it names nobody, works for eight hours and is taken out of the
+address bar at once. Switch it off with `time_limits.my_time: false`; its port
+is `time_limits.my_time_port` (47393).
+
+## Why was it closed?
+
+When a rule or focus mode closed a program or a tab, the menu has **Why was it
+closed?** with the last five such moments, newest first - "16:42 youtube.com:
+Your daily time for YouTube (30 min) is used up." The same list is on the "My
+time" page and, for a parent, in the attributes of the user's *activity* sensor
+in Home Assistant (`closed`).
+
+## Codes for more time
+
+For when Home Assistant cannot be reached - on a trip, during an outage - a
+parent can keep a secret per amount in any authenticator app (Google
+Authenticator, Aegis, 2FAS ...):
+
+```
+pcmole.exe offline-code --minutes 30
+```
+
+prints a new secret, the line for `time_limits.offline_codes` in `config.yaml`
+and what to enter in the app. The child opens "My time" and types the six
+digits the app shows; the service checks them without a network and adds the
+minutes of the secret the code belongs to. Each code works once and for about
+two minutes (`valid_seconds`); five wrong codes and none is taken from that
+user for ten minutes. Nothing is granted - and the code is not used up - while
+bedtime, the allowed hours or a pause keep the user off. Home Assistant sees
+the events `offline_code_used` and `offline_code_refused`.
+
+## Language
+
+Everything the icon, its menu, the notifications and the "My time" page say is
+in the language set with `language:` in `config.yaml` (`en`, `hu`, `de`, `fr`,
+`es`). Single texts can be replaced under `messages:`; the names of the texts
+and their placeholders are in `pcmole/messages.py`.
 
 ## Workplace mode
 With `mode: workplace` ([WORKPLACE.md](WORKPLACE.md)) the icon says whether

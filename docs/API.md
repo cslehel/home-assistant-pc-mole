@@ -143,15 +143,17 @@ start.
 
 | Method | Path | Returns |
 |---|---|---|
-| GET | `/api/health` | `{ok, version, device, uptime_seconds, restart_needed}` |
+| GET | `/api/health` | `{ok, version, device, uptime_seconds, restart_needed, degraded, ...}` |
 | GET | `/api/auth` | what the token may do: `{ok, writable, admin, config_edit}` (a token is always required) |
 | GET | `/api/status` | the PC payload (the `pc` part of the WebSocket state) |
 | GET | `/api/users` | `{user: payload}` for every known user |
 | GET | `/api/users/<user>` | one user's payload (404 if unknown) |
 | GET | `/api/users/<user>/screenshot` | the last screenshot as `image/jpeg` / `image/png` (token always required; 404 if none) |
 | GET | `/api/users/<user>/report?hours=10` | the **usage report** (below); `hours` defaults to `activity.report_hours` |
+| GET | `/api/users/<user>/schedule` | **today as a list of spans** (below): when the PC is open to the user, and why not otherwise |
+| GET | `/api/users/<user>/export?days=90` | **everything recorded** about the user, day by day (below); `format=csv` for a file |
 | GET | `/api/entities` | the **entity catalog** (below) |
-| GET | `/api/events?n=50&user=kevin` | recent events, newest first; `since=<ts>` only newer ones; `announced=1` the events that were pushed to Home Assistant, in the shape they were pushed in |
+| GET | `/api/events?n=50&user=kevin` | recent events, newest first; `since=<ts>` only newer ones; `announced=1` the events that were pushed to Home Assistant, in the shape they were pushed in. Each entry has `origin`: who asked for what it records - `"admin token from 192.168.1.20"`, `"token from ..."`, `kevin on the "My time" page` - or `null` for what the service did by itself |
 | POST | `/api/command` | run a JSON command (below); returns `{ok, error, ...}` |
 | POST | `/api/reload` | hot-reload `config.yaml` (admin) |
 | GET | `/api/config` | `config.yaml` as text (admin) |
@@ -223,6 +225,7 @@ for example:
 {"action": "peer_usage", "peers": {"den": {"name": "Den", "users": {"kevin": {"date": "2026-09-28", "used_minutes": 50}}}}}
 {"action": "time_request_answer", "user": "kevin", "approve": true, "minutes": 15, "pin": "1234"}
 {"action": "set_profile", "user": "kevin", "profile": "holiday", "pin": "1234"}
+{"action": "block", "user": "kevin", "minutes": 45}              (a pause that ends by itself; or "until": "18:30")
 {"action": "screenshot", "user": "kevin"}
 {"action": "launch", "name": "Minecraft", "user": "kevin"}
 {"action": "launch", "command": "notepad.exe", "user": "kevin"}   (a command line of its own: admin level)
@@ -260,6 +263,52 @@ PIN.
 granted: `bonus_local_minutes` and `bedtime_extension_local_minutes`. Usage
 figures are merged into what the PC already knows and never go down within a
 day: a PC or user that is not mentioned keeps its last figures.
+
+`block` without `minutes` or `until` pauses until somebody ends it. `until` is a time
+of day (`"18:30"`: today, or tomorrow when that has passed), a date with a time
+(`"2026-12-24T18:30"`) or a timestamp; the answer names the end (`until`). Making a
+pause that is in force end sooner needs the parent PIN, like ending it.
+
+Minutes that come through a command are bounded where they are stored, whoever
+sends them: a bonus to 1440 either way per day, a daily limit and a bedtime
+extension to 1440, a weekly limit to 10080. What is no finite number is refused.
+
+### The day as a schedule
+
+`GET /api/users/<user>/schedule` answers with today as the time keeper sees it -
+worked out with the same pieces it enforces with:
+
+```json
+{"user": "kevin", "managed": true, "date": "2026-12-14", "now": "2026-12-14T06:50", "profile": "normal",
+ "spans": [{"from": "00:00", "to": "07:00", "kind": "bedtime", "allowed": false, "from_minute": 0, "to_minute": 420},
+           {"from": "07:00", "to": "08:00", "kind": "hours", "allowed": false, ...},
+           {"from": "08:00", "to": "20:00", "kind": "open", "allowed": true, ...}, ...],
+ "focus": [{"from": "16:00", "to": "17:00", "source": "schedule", ...}],
+ "limit_minutes": 60, "used_minutes": 0.0, "remaining_minutes": 60.0, "bedtime": "21:00", "wake": "07:00",
+ "allowed_now": false, "limiting_factor": "bedtime", "next_open_at": "2026-12-14T08:00", "time_ends_at": null,
+ "paused": false, "paused_until": null}
+```
+
+`kind` is `open`, `bedtime` or `hours` (outside the allowed hours); `time_ends_at`
+is when the time left runs out if the PC is used from now on without a break (null
+when no limit counts down today). A user without a limit gets
+`{"managed": false, "spans": []}`.
+
+### Export
+
+`GET /api/users/<user>/export?days=90` is everything recorded about the user for
+the last `days` days (today included; never more than `storage.retention_days`):
+per day the totals and the programs, games and websites with their minutes - in
+workplace mode also the split into work, other, idle and so on.
+
+```json
+{"user": "kevin", "from": "2026-09-16", "to": "2026-12-14", "mode": "parental",
+ "days": [{"date": "2026-12-14", "total_minutes": 75.0, "gaming_minutes": 30.0, "browsing_minutes": 20.0,
+           "apps": {"chrome": 20.0, "notepad": 25.0}, "games": {"roblox": 30.0}, "sites": {"khanacademy.org": 20.0}}]}
+```
+
+With `format=csv` the answer is a file (`date,kind,name,minutes`). A name that
+starts like a spreadsheet formula is written with a leading apostrophe.
 
 ### Usage report
 
@@ -339,8 +388,22 @@ client that breaks the protocol is closed with code 1002 (1009 for a message
 that is too large, 1013 when all places are taken). The `pc` part of a `state`
 push is rebuilt at most every `telemetry.interval_seconds`.
 
-Events a client may see besides the device triggers: `pcmole_update_available`
-(a newer release was found) and, per user, `blocklist_changed`.
+**Changes only.** A client that connects to `/api/ws?delta=1` is sent a part of
+the state only when its content is not what that client got last:
+
+```json
+{"type": "state", "partial": true, "users": {"kevin": {...}}, "users_all": ["kevin", "anna"]}
+```
+
+`pc` is there when the PC's part changed, `users` holds the users whose part
+changed (possibly none), and `users_all` names every user there is, so that one
+who is gone can be dropped. The first state of a connection and one a minute are
+whole (no `partial`). A partial state arrives every `api.push_interval_seconds`
+also when nothing changed: it is the sign that the PC is there. Without
+`delta=1` every state is whole, as before. (One whole push is about 12 KB with
+two users; every five seconds that is 200 MB a day per client.)
+
+Every event has a device trigger (`triggers` in the entity catalog lists them).
 
 ## Hot reload
 

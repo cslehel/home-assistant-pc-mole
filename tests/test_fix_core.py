@@ -10,6 +10,7 @@ import pytest
 import yaml
 
 from pcmole import core as core_module
+from pcmole import reloading as reloading_module
 from pcmole import logonblock, power
 from pcmole.config import Config
 from pcmole.core import MAX_NAMES_PER_DAY, NEVER, Orchestrator
@@ -813,7 +814,7 @@ def test_a_configuration_that_cannot_be_applied_leaves_the_old_one_in_force(monk
     sessions.sessions = [session()]
     tick(orch)
     old_cfg, old_classifier, old_policy = orch.cfg, orch.classifier, orch.timekeeper.policy_for("kevin")
-    monkeypatch.setattr(core_module, "ActivityClassifier", lambda cfg: 1 / 0)
+    monkeypatch.setattr(reloading_module, "ActivityClassifier", lambda cfg: 1 / 0)
     result = orch.reload_config(Config.from_dict(yaml.safe_load(BASE.replace("daily_limit_minutes: 60", "daily_limit_minutes: 5"))))
     assert result["ok"] is False and "ZeroDivisionError" in result["error"]
     assert orch.cfg is old_cfg and orch.classifier is old_classifier and orch.timekeeper.policy_for("kevin") is old_policy

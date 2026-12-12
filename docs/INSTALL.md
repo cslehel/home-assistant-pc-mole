@@ -94,7 +94,7 @@ available.
 
 ## Install from Python (alternative)
 
-Needs Python 3.9+ (3.11+ recommended) installed **for all users**.
+Needs Python 3.11 or newer installed **for all users**.
 `requirements-windows.txt` includes `tzdata`, the time zone database that
 `time_limits.time_zone` needs (Windows has none that Python can read).
 
@@ -130,7 +130,10 @@ place of `python -m pcmole` below.
 | `python -m pcmole start` / `stop` / `restart` | control the service (from an administrator prompt; otherwise "Access is denied") |
 | `python -m pcmole remove` | uninstall (restores default ACL first) |
 | `python -m pcmole harden` / `unharden` | toggle tamper resistance; says what worked and ends with an error when something did not (for example without an administrator prompt) |
-| `python -m pcmole check-config` | validate the config file |
+| `python -m pcmole check-config` | validate the config file and list what it is warned about (a misspelt setting name is ignored, and this is where it says so). **Run it after every edit.** With `--strict` the exit code is 1 when there are warnings |
+| `python -m pcmole offline-code --minutes 30` | make a secret for codes that give more time without Home Assistant ([TRAY.md](TRAY.md#codes-for-more-time)) |
+| `python -m pcmole diagnostics` | write a zip for a problem report: the configuration without its secrets, the last log files, what `check-config` and `selftest` say, the service's health figures |
+| `python -m pcmole schema` | print the JSON Schema of `config.yaml` (for editors that complete and check setting names) |
 | `python -m pcmole pin-hash` | ask for the parent PIN and print a `parent_pin_hash` value for the config (`pin-hash 1234` also works, but leaves the PIN in the command history) |
 | `python -m pcmole make-cert` | create a certificate for HTTPS on the local API and print the `api:` lines and its fingerprint ([API.md](API.md#https)) |
 | `python -m pcmole unblock-all` | emergency: restore logon rights for all managed users |

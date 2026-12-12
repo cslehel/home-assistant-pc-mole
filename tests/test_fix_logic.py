@@ -57,8 +57,10 @@ def test_new_config_fields_and_their_validation(caplog):
         with pytest.raises(ConfigError):
             cfg_of(bad)
     with caplog.at_level(logging.WARNING, logger="pcmole.config"):
-        cfg_of("api: {enabled: true, host: 0.0.0.0, token: short}")
+        cfg_of("api: {enabled: true, host: 0.0.0.0, token: twelve-chars}")
     assert "api.token is short" in caplog.text
+    with pytest.raises(ConfigError):          # ... and shorter than that is no token for the network at all
+        cfg_of("api: {enabled: true, host: 0.0.0.0, token: short}")
     assert cfg_of(f"time_limits: {{parent_pin_hash: '{hash_pin('1234', iterations=1000)}'}}").time_limits.has_pin
 
 
@@ -659,6 +661,9 @@ time_limits:
 
 class _Boom(dict):
     def items(self):
+        raise RuntimeError("not a database error")
+
+    def __getitem__(self, name):   # (a flush reads the rows that changed one by one)
         raise RuntimeError("not a database error")
 
 

@@ -50,16 +50,20 @@ def time_request_options(value) -> list[int]:
     return out
 
 
-def request_label(minutes: int) -> str:
-    if minutes % 60 == 0:
-        hours = minutes // 60
-        return "1 hour" if hours == 1 else f"{hours} hours"
-    return "1 minute" if minutes == 1 else f"{minutes} minutes"
+def request_label(minutes: int, labels: Optional[dict] = None) -> str:
+    """"30 minutes", "1 hour" - in the words the service sent (``labels``), else in English."""
+    words = labels or TRAY_LABELS
+    unit, number = ("hours", minutes // 60) if minutes % 60 == 0 else ("minutes", minutes)
+    template = words.get(f"{unit}_one" if number == 1 else unit) or TRAY_LABELS[f"{unit}_one" if number == 1 else unit]
+    try:
+        return template.format(n=number)
+    except (KeyError, IndexError, ValueError):
+        return TRAY_LABELS[f"{unit}_one" if number == 1 else unit].format(n=number)
 
 
-def request_menu_items(options: list[int]) -> list[tuple[int, str]]:
+def request_menu_items(options: list[int], labels: Optional[dict] = None) -> list[tuple[int, str]]:
     """(menu id, label) of every "Ask for more time" entry (pure; unit-tested)."""
-    return [(ID_REQUEST_BASE + i, request_label(m)) for i, m in enumerate(options)]
+    return [(ID_REQUEST_BASE + i, request_label(m, labels)) for i, m in enumerate(options)]
 
 
 def request_minutes(ident: int, options: list[int]) -> Optional[int]:
@@ -105,16 +109,64 @@ STATE_COLORS = {
 }
 
 
-def menu_entries(workplace: bool, request_options: list[int], my_data: bool, allow_quit: bool) -> list[str]:
+MAX_CLOSED_ITEMS = 5
+MAX_MENU_TEXT = 110         # a menu line longer than this is cut
+
+# The texts of the tray menu; the service sends the ones of the language in force (agent settings).
+TRAY_LABELS = {
+    "status": "Time remaining", "time_request": "Ask for more time", "my_time": "My time...",
+    "my_activity": "My activity...", "about": "What is recorded", "closed": "Why was it closed?", "quit": "Exit",
+    # the amounts under "Ask for more time"
+    "minutes": "{n} minutes", "minutes_one": "1 minute", "hours": "{n} hours", "hours_one": "1 hour",
+}
+
+
+def tray_labels(value) -> dict:
+    """The menu's texts: the built-in ones with whatever usable text the service sent on top (pure)."""
+    labels = dict(TRAY_LABELS)
+    if isinstance(value, dict):
+        for key, text in value.items():
+            if key in labels and isinstance(text, str) and text.strip():
+                labels[key] = " ".join(text.split())[:60]
+    return labels
+
+
+def closed_menu_items(value) -> list[str]:
+    """The lines under "Why was it closed?": the last things a rule or focus mode closed, newest
+    first - "16:42  youtube.com: Your daily time for YouTube (30 min) is used up." (pure; unit-tested).
+    What the service sends is taken apart with care, like everything else that arrives."""
+    if not isinstance(value, (list, tuple)):
+        return []
+    lines: list[str] = []
+    for item in list(value)[-MAX_CLOSED_ITEMS:][::-1]:
+        if not isinstance(item, dict):
+            continue
+        what, reason, at = item.get("what"), item.get("reason"), item.get("at")
+        if not isinstance(what, str) or not what.strip():
+            continue
+        clock = at[11:16] if isinstance(at, str) and len(at) >= 16 and at[13:14] == ":" else ""
+        text = f"{clock}  {what.strip()}" if clock else what.strip()
+        if isinstance(reason, str) and reason.strip():
+            text += f": {reason.strip()}"
+        text = "".join(ch if ch >= " " and ch != "\x7f" else " " for ch in text).replace("&", "&&")
+        lines.append(text[:MAX_MENU_TEXT] + ("..." if len(text) > MAX_MENU_TEXT else ""))
+    return lines
+
+
+def menu_entries(workplace: bool, request_options: list[int], my_data: bool, allow_quit: bool,
+                 closed: bool = False) -> list[str]:
     """The entries of the tray menu below the status line, in order (pure; unit-tested).
 
-    Parental mode: "Time remaining", "Ask for more time" (when the service offers it).
+    Parental mode: "Time remaining", "Ask for more time" (when the service offers it), "My
+    time" (the page with the user's own figures, when the service offers it) and "Why was
+    it closed?" (when something was).
     Workplace mode: "My activity" (the employee's own figures) and "What is recorded" -
     nothing of time limits."""
     if workplace:
         entries = (["my_data"] if my_data else []) + ["about"]
     else:
-        entries = ["status"] + (["time_request"] if request_options else [])
+        entries = ["status"] + (["time_request"] if request_options else []) + (["my_data"] if my_data else []) \
+            + (["closed"] if closed else [])
     return entries + (["quit"] if allow_quit else [])
 
 
@@ -124,14 +176,19 @@ class TrayIcon:
     def __init__(self, tooltip: str = "Home Assistant PC Mole", on_quit: Optional[Callable[[], None]] = None,
                  on_open: Optional[Callable[[], None]] = None, allow_quit: bool = False,
                  on_time_request: Optional[Callable[[int], None]] = None,
-                 on_my_data: Optional[Callable[[], None]] = None, workplace: bool = False):
+                 on_my_data: Optional[Callable[[], None]] = None, workplace: bool = False,
+                 labels: Optional[dict] = None):
         self.tooltip = tooltip
+        self.labels = tray_labels(labels)
+        self._closed: list[str] = []   # the lines under "Why was it closed?" 
         self._on_quit = on_quit
         self._on_open = on_open
         self._on_time_request = on_time_request
         self._on_my_data = on_my_data
         self.workplace = workplace
-        self._my_data = bool(on_my_data)   # "My activity" offered (the service says whether the user has any)
+        # "My activity" / "My time" offered (the service says whether this user has a page; in
+        # parental mode it is not in the menu until the service said so)
+        self._my_data = bool(on_my_data) and workplace
         self._request_options: list[int] = []   # minutes offered under "Ask for more time"; empty = no such entry
         self._allow_quit = allow_quit
         self._state = "offline"
@@ -196,9 +253,15 @@ class TrayIcon:
             self._request_options = cleaned
 
     def set_my_data(self, offered: bool) -> None:
-        """Whether "My activity" is in the menu (workplace mode; the service says so)."""
+        """Whether "My activity" / "My time" is in the menu (the service says so)."""
         with self._lock:
             self._my_data = bool(offered and self._on_my_data)
+
+    def set_closed(self, closed) -> None:
+        """What was closed lately and why (from the service's status): the "Why was it closed?" lines."""
+        lines = closed_menu_items(closed)
+        with self._lock:
+            self._closed = lines
 
     @property
     def can_notify(self) -> bool:
@@ -238,14 +301,23 @@ class TrayIcon:
         self._win32con = win32con
         self.ID_OPEN, self.ID_STATUS, self.ID_QUIT = 1023, 1024, 1025
 
+        def handled(action: Callable[[], object]) -> Callable:
+            """A message handler that runs ``action`` and answers 0.  (Every handler has to
+            answer with a number: for one that answers nothing pywin32 reports "WNDPROC return
+            value cannot be converted to LRESULT" - on every tooltip update, balloon and close.)"""
+            def handler(hwnd, msg, wparam, lparam):
+                action()
+                return 0
+            return handler
+
         message_map = {
             self._WM_TRAY: self._on_tray,
             win32con.WM_TIMER: self._on_timer,
-            self._WM_UPDATE: lambda h, m, w, l: self._refresh(),
-            self._WM_BALLOON: lambda h, m, w, l: self._drain_balloons(),
+            self._WM_UPDATE: handled(self._refresh),
+            self._WM_BALLOON: handled(self._drain_balloons),
             win32con.WM_COMMAND: self._on_command,
             win32con.WM_DESTROY: self._on_destroy,
-            win32con.WM_CLOSE: lambda h, m, w, l: win32gui.DestroyWindow(h),
+            win32con.WM_CLOSE: lambda h, m, w, l: win32gui.DestroyWindow(h) or 0,
         }
         try:
             # Explorer broadcasts this when the taskbar is (re)created: at logon after the
@@ -267,7 +339,18 @@ class TrayIcon:
         self._add_icon()
         self._start_retry_timer()
         self._ready.set()
-        win32gui.PumpMessages()
+        try:
+            win32gui.PumpMessages()
+        finally:
+            # The window class holds this icon's handlers.  Left registered, an icon made later in
+            # the same process would get a window that still answers with them (its own callbacks
+            # were never called): the class goes with the icon.
+            self._hwnd = None
+            self._icon_added = False
+            try:
+                win32gui.UnregisterClass(wc.lpszClassName, wc.hInstance)
+            except Exception:  # noqa: BLE001 - another window of the class is still there
+                pass
 
     _RETRY_TIMER_ID = 1
     _RETRY_TIMER_MS = 10_000
@@ -459,7 +542,6 @@ class TrayIcon:
 
     def _on_tray(self, hwnd, msg, wparam, lparam):
         import win32con
-        import win32gui
 
         if lparam in (win32con.WM_LBUTTONDBLCLK, win32con.WM_LBUTTONUP):
             if self._on_open:
@@ -479,24 +561,32 @@ class TrayIcon:
             # only offered when the service says a request can be made (a limited user, requests enabled)
             options = list(self._request_options) if self._on_time_request else []
             my_data = self._my_data
+            closed = list(self._closed)
         self._menu_options = options   # what the ids of this menu mean, whatever arrives while it is open
         con = self._win32con
+        labels = self.labels
         win32gui.AppendMenu(menu, con.MF_STRING | con.MF_GRAYED, self.ID_STATUS, detail[:80] or "PC Mole")
         win32gui.AppendMenu(menu, con.MF_SEPARATOR, 0, "")
-        for entry in menu_entries(self.workplace, options, my_data, self._allow_quit):
+        for entry in menu_entries(self.workplace, options, my_data, self._allow_quit, bool(closed)):
             if entry == "status":
-                win32gui.AppendMenu(menu, con.MF_STRING, self.ID_OPEN, "Time remaining")
+                win32gui.AppendMenu(menu, con.MF_STRING, self.ID_OPEN, labels["status"])
             elif entry == "time_request":
                 sub = win32gui.CreatePopupMenu()
-                for ident, label in request_menu_items(options):
+                for ident, label in request_menu_items(options, labels):
                     win32gui.AppendMenu(sub, con.MF_STRING, ident, label)
-                win32gui.AppendMenu(menu, con.MF_POPUP, sub, "Ask for more time")
+                win32gui.AppendMenu(menu, con.MF_POPUP, sub, labels["time_request"])
             elif entry == "my_data":
-                win32gui.AppendMenu(menu, con.MF_STRING, self.ID_MY_DATA, "My activity...")
+                win32gui.AppendMenu(menu, con.MF_STRING, self.ID_MY_DATA,
+                                    labels["my_activity" if self.workplace else "my_time"])
+            elif entry == "closed":
+                sub = win32gui.CreatePopupMenu()
+                for line in closed:   # to read, not to click
+                    win32gui.AppendMenu(sub, con.MF_STRING | con.MF_GRAYED, self.ID_STATUS, line)
+                win32gui.AppendMenu(menu, con.MF_POPUP, sub, labels["closed"])
             elif entry == "about":
-                win32gui.AppendMenu(menu, con.MF_STRING, self.ID_OPEN, "What is recorded")
+                win32gui.AppendMenu(menu, con.MF_STRING, self.ID_OPEN, labels["about"])
             elif entry == "quit":
-                win32gui.AppendMenu(menu, con.MF_STRING, self.ID_QUIT, "Exit")
+                win32gui.AppendMenu(menu, con.MF_STRING, self.ID_QUIT, labels["quit"])
         try:
             pos = win32gui.GetCursorPos()
             win32gui.SetForegroundWindow(self._hwnd)

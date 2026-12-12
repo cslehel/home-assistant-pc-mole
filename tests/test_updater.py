@@ -350,7 +350,7 @@ def test_retry_shows_in_the_update_entity(tmp_path, monkeypatch):
     data = os.urandom(8 * 1024)
     seen = []
     _serve(monkeypatch, [lambda rng: _Flaky(data[:4096], fail=TimeoutError("stalled")),
-                         lambda rng: _Flaky(data[4096:], status=206, content_range=f"bytes 4096-8191/8192")])
+                         lambda rng: _Flaky(data[4096:], status=206, content_range="bytes 4096-8191/8192")])
     upd, _ = make()
     upd._status = "downloading"
     real_wait = upd._stop.wait

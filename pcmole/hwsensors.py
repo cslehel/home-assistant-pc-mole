@@ -90,10 +90,24 @@ def stale_after(interval: float, last_pause: float) -> float:
 
 class SensorFilter:
     def __init__(self, cfg: HardwareSensorsConfig):
-        self.types = {t.lower() for t in cfg.sensor_types}
-        self.include = [re.compile(p, re.I) for p in cfg.include]
-        self.exclude = [re.compile(p, re.I) for p in cfg.exclude]
-        self.max_sensors = cfg.max_sensors
+        self.types = {str(t).lower() for t in cfg.sensor_types}
+        self.include = self._patterns(cfg.include, "include")
+        self.exclude = self._patterns(cfg.exclude, "exclude")
+        # (a negative number - "-1" - means no limit; as a slice end it used to drop the last sensor)
+        self.max_sensors = cfg.max_sensors if cfg.max_sensors >= 0 else None
+
+    @staticmethod
+    def _patterns(patterns, where: str) -> list:
+        """The compiled patterns.  One that is no regular expression is left out and logged
+        (``Config`` refuses it; whatever gets here all the same must never stop the service
+        from starting - this is made when the service is)."""
+        out = []
+        for pattern in patterns or []:
+            try:
+                out.append(re.compile(str(pattern), re.I))
+            except re.error as exc:
+                log.error("hardware_sensors.%s: ignoring the invalid pattern %r (%s)", where, pattern, exc)
+        return out
 
     def accept(self, reading: HwReading) -> bool:
         label = f"{reading.hardware}/{reading.sensor_type}/{reading.name}"

@@ -28,7 +28,9 @@ services = {
                      scope={"name": "Scope", "description": "Which limit to change."},
                      minutes={"name": "Minutes", "description": "New limit in minutes. Leave empty to return to the configured limit; unlimited (in YAML) for no limit."}, pin=pin),
     "clear_overrides": svc("Clear overrides", "Return a user to the limits in the configuration file.", device_id=device, user=user, pin=pin),
-    "block": svc("Pause access", "Pause a user's computer access now (log off and block login).", device_id=device, user=user),
+    "block": svc("Pause access", "Pause a user's computer access now (log off and block login). With minutes or a time the pause ends by itself; without, it lasts until it is lifted.", device_id=device, user=user,
+                 minutes={"name": "Minutes", "description": "The pause ends after this many minutes."},
+                 until={"name": "Until", "description": "The pause ends at this time (today, or tomorrow when that time has passed). Not together with minutes."}, pin=pin),
     "unblock": svc("Resume access", "Lift a manual pause.", device_id=device, user=user, pin=pin),
     "focus": svc("Start focus mode", "Only allow-listed apps and sites for a period.", device_id=device, user=user,
                  minutes={"name": "Minutes", "description": "Duration; defaults to the user's configured focus duration."},
@@ -219,6 +221,18 @@ strings = {
                 "error": dict(errors),
                 "abort": {"unknown": "The PC is no longer configured."},
             },
+        },
+        "service_problem": {
+            "title": "PC Mole on {name} is not working properly",
+            "description": "The PC Mole service on {name} reports a problem: {reason}.\n\nWhile it lasts, time limits and rules may not be enforced as configured. If it is about config.yaml, run `pcmole.exe check-config` on the PC and correct the file - the settings from before stay in force until it loads. Otherwise look at the log in `C:\\ProgramData\\PC Mole\\logs` (`pcmole.exe diagnostics` collects what a report needs). This goes away by itself once the service works normally again.",
+        },
+        "admin_account": {
+            "title": "A monitored account on {name} is an administrator",
+            "description": "These accounts are monitored by PC Mole and are administrators of {name}: {accounts}.\n\nAn administrator can stop the service or change its configuration with one \"Yes\" in a Windows prompt, whatever PC Mole does. Make each of them a standard account (Windows Settings, Accounts, Other users, Change account type) and keep a separate administrator account for the parents. This goes away by itself at the next check, a few minutes after the change.",
+        },
+        "tamper": {
+            "title": "Possible tampering with PC Mole on {name}",
+            "description": "PC Mole noticed signs that it was worked around on {name}: {users}.\n\nThe reason is on each user's \"tampering reason\" sensor: the agent was ended again and again or stopped reporting, a forged report arrived, or the PC's clock or time zone was changed. Talk to whoever it is; with `agent.required` in config.yaml a seat whose agent stays away is locked. Clear the warning with the user's \"clear tampering warning\" button once it is dealt with.",
         },
         "pc_moved": {
             "title": "{name} announced itself at a new address",

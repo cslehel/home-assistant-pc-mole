@@ -25,7 +25,16 @@ commands:
   remove | start | stop | restart
                              manage the Windows service (needs an admin prompt)
   harden | unharden          enable / disable tamper resistance on the service
-  check-config [--config]    validate the configuration file
+  check-config [--config] [--strict]
+                             validate the configuration file and list what it is warned about;
+                             with --strict the exit code is 1 when there are warnings
+  schema [--out PATH]        print (or write) the JSON Schema of config.yaml, for editors that
+                             complete and check setting names
+  offline-code [--minutes N] make a secret for codes that give N more minutes without Home
+                             Assistant: prints the line for config.yaml and what to enter in
+                             an authenticator app
+  diagnostics [--out PATH]   write a zip for a problem report: the configuration without its
+                             secrets, the last log files, check-config and selftest output
   init-config [--path]       write an example configuration file
   pin-hash [<pin>]           print a parent_pin_hash value for the config (asks for the
                              PIN when none is given, which keeps it out of the history)
@@ -88,6 +97,22 @@ def _install_session_change_listener(orch) -> None:
     orch.cfg.time_limits.tick_seconds = min(orch.cfg.time_limits.tick_seconds, 3.0)
 
 
+def _config_verdict(cfg: Config, strict: bool) -> int:
+    """The end of check-config: what the configuration was warned about, and the exit code -
+    0, or 1 with ``--strict`` when there are warnings (for whoever keeps the file in a
+    repository, or wants an installer to stop)."""
+    if not cfg.warnings:
+        print("  no warnings")
+        return 0
+    print(f"  {len(cfg.warnings)} warning(s):")
+    for text in cfg.warnings:
+        print(f"    - {text}")
+    if strict:
+        print("FAILED (--strict): the configuration loads, but has warnings")
+        return 1
+    return 0
+
+
 def cmd_check_config(argv: list[str]) -> int:
     path = _config_arg(argv)
     try:
@@ -142,7 +167,7 @@ def cmd_check_config(argv: list[str]) -> int:
         print("  extras: " + ", ".join(extras))
     if cfg.workplace_mode:
         _print_workplace(cfg)
-        return 0
+        return _config_verdict(cfg, "--strict" in argv)
     for p in tl.users:
         if p.unlimited:
             print(f"  user {p.name}: unlimited (statistics only)")
@@ -176,7 +201,7 @@ def cmd_check_config(argv: list[str]) -> int:
             print("      rewards: " + ", ".join(f"{r.name} (+{r.minutes})" for r in p.rewards))
         print(f"      presence: count_idle={p.count_idle} (after {p.idle_threshold_seconds // 60} min), "
               f"count_away={p.counts_away()}, count_passive={p.count_passive}")
-    return 0
+    return _config_verdict(cfg, "--strict" in argv)
 
 
 def _print_workplace(cfg: Config) -> None:
@@ -315,7 +340,17 @@ def with_time_zone(text: str, zone: Optional[str]) -> str:
 
 def cmd_unblock_all(argv: list[str]) -> int:
     path = _config_arg(argv)
-    cfg = Config.load(path)
+    try:
+        cfg = Config.load(path)
+    except FileNotFoundError:
+        print(f"config not found: {path}", file=sys.stderr)
+        return 2
+    except ConfigError as exc:
+        print(f"config error: {exc}", file=sys.stderr)
+        return 2
+    except OSError as exc:  # the data folder is for administrators only
+        print(f"config cannot be read: {exc} (run this from an administrator prompt)", file=sys.stderr)
+        return 2
     from .logonblock import make_blocker
 
     blocker = make_blocker(cfg.time_limits.block_method)
@@ -781,6 +816,76 @@ def cmd_api_info(argv: list[str]) -> int:
     return 0
 
 
+def cmd_schema(argv: list[str]) -> int:
+    """The JSON Schema of config.yaml (``pcmole/schema.py``), printed or written to a file."""
+    from .schema import schema_text
+
+    parser = argparse.ArgumentParser(prog=f"{cli_name()} schema")
+    parser.add_argument("--out", default=None, help="write the schema to this file instead of printing it")
+    args = parser.parse_args(argv)
+    text = schema_text()
+    if args.out:
+        with open(args.out, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        print(f"schema written to {args.out}")
+    else:
+        sys.stdout.write(text)
+    return 0
+
+
+def cmd_offline_code(argv: list[str]) -> int:
+    """A new secret for the codes that give more time without Home Assistant
+    (``time_limits.offline_codes``), with what to do with it."""
+    from .totp import new_secret, otpauth_uri
+
+    parser = argparse.ArgumentParser(prog=f"{cli_name()} offline-code")
+    parser.add_argument("--minutes", type=int, default=30, help="how many minutes a code of this secret gives (1 to 480)")
+    args = parser.parse_args(argv)
+    if not 1 <= args.minutes <= 480:
+        print("minutes must be between 1 and 480", file=sys.stderr)
+        return 2
+    secret = new_secret()
+    spaced = " ".join(secret[i:i + 4] for i in range(0, len(secret), 4))
+    print(f"A secret for codes that give {args.minutes} more minutes.\n")
+    print("1. Put it into config.yaml (one line per amount; keep the file where only administrators read it):\n")
+    print("     time_limits:")
+    print("       offline_codes:")
+    print(f"         {args.minutes}: \"{secret}\"\n")
+    print("2. Add it to an authenticator app on a parent's phone (Google Authenticator, Aegis, 2FAS ...):")
+    print(f"     \"Enter a setup key\" - name: PC Mole +{args.minutes} min - key: {spaced} - time based")
+    print("   or as a QR code made from this address (on a device you trust; whoever has it can make codes):")
+    print(f"     {otpauth_uri(secret, f'+{args.minutes} min')}\n")
+    print("3. The child opens \"My time\" from the PC Mole icon and types the six digits the app shows.")
+    print("   Each code works once and for about two minutes; one secret per amount.")
+    return 0
+
+
+def cmd_diagnostics(argv: list[str]) -> int:
+    """One zip for a problem report: the configuration without its secrets, the last logs,
+    what check-config and selftest say, the health figures (``pcmole/diagnostics.py``)."""
+    import time
+
+    from .diagnostics import build_bundle
+
+    parser = argparse.ArgumentParser(prog=f"{cli_name()} diagnostics")
+    parser.add_argument("--config", default=None)
+    parser.add_argument("--out", default=None, help="the zip to write (default: pcmole-diagnostics-<time>.zip here)")
+    args = parser.parse_args(argv)
+    path = args.config or default_config_path()
+    target = args.out or os.path.abspath(f"pcmole-diagnostics-{time.strftime('%Y%m%d-%H%M%S')}.zip")
+    try:
+        names = build_bundle(target, path, check_config=lambda: cmd_check_config(["--config", path]),
+                             selftest=lambda: cmd_selftest([]), data_folder=data_dir())
+    except OSError as exc:
+        print(f"the diagnostics could not be written to {target}: {exc}", file=sys.stderr)
+        return 2
+    print(f"diagnostics written to {target}")
+    print("  in it: " + ", ".join(names))
+    print("  Tokens, the parent PIN, the secrets of codes and command lines are taken out of the configuration.")
+    print("  The logs name accounts, programs and websites: look through the file before you send it.")
+    return 0
+
+
 # name -> (import to try, required everywhere, required on Windows, what it enables)
 SELFTEST_COMPONENTS: dict[str, tuple[str, bool, bool, str]] = {
     "psutil": ("psutil", True, True, "CPU, memory, disk and network metrics"),
@@ -870,29 +975,28 @@ def main(argv: list[str] | None = None) -> int:
         return run_service_host()
     if cmd == "selftest":
         return cmd_selftest(rest)
+    # The commands of our own come before the service's: what follows one of them is its
+    # argument, whatever it says.  ("pin-hash remove" used to remove the service, because a
+    # service command anywhere on the line was taken for one - "remove" is a PIN there, and
+    # "start" may be the name of a file given to --config.)
+    own = OWN_COMMANDS.get(cmd)
+    if own is not None:
+        return own(rest)
     if cmd in SERVICE_COMMANDS or any(a in SERVICE_COMMANDS for a in argv):
         from .service import handle_command_line
 
         handle_command_line(argv)
         return 0
-    if cmd == "check-config":
-        return cmd_check_config(rest)
-    if cmd == "init-config":
-        return cmd_init_config(rest)
-    if cmd == "pin-hash":
-        return cmd_pin_hash(rest)
-    if cmd == "unblock-all":
-        return cmd_unblock_all(rest)
-    if cmd == "api-token":
-        return cmd_api_token(rest)
-    if cmd == "setup-api":
-        return cmd_setup_api(rest)
-    if cmd == "make-cert":
-        return cmd_make_cert(rest)
-    if cmd == "api-info":
-        return cmd_api_info(rest)
     print(USAGE.format(version=__version__, cli=cli_name()))
     return 1
+
+
+OWN_COMMANDS = {
+    "check-config": cmd_check_config, "init-config": cmd_init_config, "pin-hash": cmd_pin_hash,
+    "unblock-all": cmd_unblock_all, "api-token": cmd_api_token, "setup-api": cmd_setup_api,
+    "make-cert": cmd_make_cert, "api-info": cmd_api_info, "schema": cmd_schema, "offline-code": cmd_offline_code,
+    "diagnostics": cmd_diagnostics,
+}
 
 
 if __name__ == "__main__":
