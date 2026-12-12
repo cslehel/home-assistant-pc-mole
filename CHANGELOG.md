@@ -6,6 +6,29 @@ section of the version being tagged as the release notes.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-12
+
+### Install
+
+- **Standalone Windows version:** update from the *PC Mole update* entity in
+  Home Assistant - or, on a PC that still runs PC Link, from its *PC Link
+  update* entity (`PCLink-0.7.1-windows-x64.zip` below is the package under
+  the name PC Link's updater looks for) - or download
+  `pcmole-0.7.1-windows-x64.zip` below, right-click it, choose **Properties**,
+  tick **Unblock**, extract it and run **install.cmd**. Details:
+  [installation guide](https://github.com/cslehel/home-assistant-pc-mole/blob/main/docs/INSTALL.md).
+- **Home Assistant:** the integration did not change; updating it is optional.
+  Coming from PC Link: see the notes of 0.7.0.
+
+### Fixed
+
+- **Taking PC Link over, every user's agent folder is taken along.**
+  `%LOCALAPPDATA%\PCLink` (the agent's log, the notice it has shown) stayed
+  where it was, because the new agents had made `%LOCALAPPDATA%\PC Mole`
+  before the installer looked. The folders are now renamed while no agent
+  runs, and renamed back when the installer goes back to PC Link. A PC that
+  was taken over by 0.7.0 keeps the old folder; it can be deleted.
+
 ## [0.7.0] - 2026-12-12
 
 **PC Link is now called PC Mole.** It does what it did; what changed is the

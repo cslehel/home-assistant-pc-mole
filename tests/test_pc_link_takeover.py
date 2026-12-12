@@ -61,6 +61,19 @@ def test_installer_goes_back_to_pc_link_when_the_takeover_fails():
     assert not re.search(r"\$tookover\b", script.replace("$script:TookOver", ""), re.I)
 
 
+def test_users_agent_folders_are_renamed_while_no_agent_runs_and_never_opened():
+    script = read("packaging", "install.ps1")
+    main = script.split('Write-Host "== Home Assistant PC Mole installer =="', 1)[1]
+    # after PC Link's agents are stopped, before the new service (and with it the new agents) starts
+    assert main.index("    Stop-Legacy") < main.index("    Move-LegacyUserFolders") < main.index("Start-Pcmole $exe $script:NewVersion")
+    move = _function(script, "Move-LegacyUserFolders")
+    # the folders are the users' own: a rename of a real folder, nothing in it read, followed or deleted as SYSTEM
+    assert "[IO.Directory]::Move($old, $now)" in move and "Test-ReparsePoint $old" in move
+    assert "-Recurse" not in move and "Remove-" not in move and "Copy-Item" not in move
+    assert "Restore-LegacyUserFolders" in _function(script, "Undo-Takeover")
+    assert "AppData" not in _function(script, "Remove-Legacy")
+
+
 def test_installer_does_not_install_into_pc_links_folder():
     script = read("packaging", "install.ps1")
     # PC Link's updater passes its own program folder as -InstallDir

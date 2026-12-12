@@ -47,6 +47,7 @@ $legacyDir = Join-Path $env:ProgramFiles "PCLink"
 $legacyData = Join-Path $env:ProgramData "PCLink"
 $script:TookOver = $false         # PC Link was stopped and its data copied: a failure goes back to it
 $script:CreatedDataDir = $false
+$script:MovedUserFolders = @()    # every user's agent folder that was renamed for the takeover
 if ([IO.Path]::GetFullPath($InstallDir).TrimEnd("\") -ieq $legacyDir) { $InstallDir = Join-Path $env:ProgramFiles "PC Mole" }
 
 function Test-Admin {
@@ -178,6 +179,37 @@ function Copy-LegacyData {
     }
 }
 
+# Every user's agent folder (its log, the notice it has shown): %LOCALAPPDATA%\PCLink becomes
+# %LOCALAPPDATA%\PC Mole.  Done while no agent runs - PC Link's are stopped, the new ones not started
+# yet, and they would make the new folder.  A rename and nothing else: the folders are the users' own,
+# so nothing in them is opened, followed or deleted with the installer's rights, and a folder that is
+# a link, or one whose new name is taken, is left where it is.
+function Move-LegacyUserFolders {
+    Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { -not $_.Special -and $_.LocalPath } | ForEach-Object {
+        $local = Join-Path $_.LocalPath "AppData\Local"
+        $old = Join-Path $local "PCLink"
+        $now = Join-Path $local "PC Mole"
+        if ((Test-Path -LiteralPath $old -PathType Container) -and -not (Test-ReparsePoint $old) -and -not (Test-ReparsePoint $local) -and
+            -not (Test-Path -LiteralPath $now)) {
+            try {
+                [IO.Directory]::Move($old, $now)
+                $script:MovedUserFolders += , @($old, $now)
+            } catch { }
+        }
+    }
+}
+
+function Restore-LegacyUserFolders {
+    foreach ($pair in $script:MovedUserFolders) {
+        try {
+            if ((Test-Path -LiteralPath $pair[1]) -and -not (Test-ReparsePoint $pair[1]) -and -not (Test-Path -LiteralPath $pair[0])) {
+                [IO.Directory]::Move($pair[1], $pair[0])
+            }
+        } catch { }
+    }
+    $script:MovedUserFolders = @()
+}
+
 # Windows Defender exclusions made for PC Link (defender-exclusion.ps1) are made for PC Mole as well,
 # before anything of it runs.  Nothing happens without Defender or without such exclusions.
 function Copy-LegacyDefenderExclusions([string]$Dst) {
@@ -203,6 +235,7 @@ function Undo-Takeover {
             sc.exe delete pcmole | Out-Null
         }
         Get-Process -Name "pcmole-agent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+        Restore-LegacyUserFolders
         foreach ($suffix in @("", ".new")) { Remove-Folder "$dst$suffix" }
         if ($script:CreatedDataDir) {
             Remove-Folder $dataDir
@@ -246,14 +279,6 @@ function Remove-Legacy([bool]$WithData) {
             }
         } catch { }
         if (-not $WithData) { return }
-        # every user's agent folder (its log, the notice it has shown)
-        Get-CimInstance Win32_UserProfile -ErrorAction SilentlyContinue | Where-Object { -not $_.Special -and $_.LocalPath } | ForEach-Object {
-            $from = Join-Path $_.LocalPath "AppData\Local\PCLink"
-            $to = Join-Path $_.LocalPath "AppData\Local\PC Mole"
-            if ((Test-Path -LiteralPath $from) -and -not (Test-ReparsePoint $from) -and -not (Test-Path -LiteralPath $to)) {
-                Move-Item -LiteralPath $from -Destination $to -Force -ErrorAction SilentlyContinue
-            }
-        }
         Remove-Folder $legacyData
         if (Test-Path -LiteralPath $legacyData) {
             # PC Link's updater started this script with its output in that folder: the rest goes when this has ended
@@ -345,6 +370,7 @@ if (-not $upgrade -and -not (Test-Path -LiteralPath $config) -and (Test-Path -Li
     try {
         Stop-Legacy
         Copy-LegacyData
+        Move-LegacyUserFolders
     } catch {
         if (-not $inPlace) { Remove-Folder $new }
         Fail "Taking over from PC Link failed: $($_.Exception.Message)"
