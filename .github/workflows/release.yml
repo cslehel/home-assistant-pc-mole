@@ -88,11 +88,12 @@ jobs:
         id: pclink
         env:
           TAG: ${{ steps.tag.outputs.tag }}
-          ZIP: ${{ needs.build.outputs.artifact }}.zip
+          # not "ZIP" (or "UNZIP"): zip and unzip take the variables of those names as their options
+          PACKAGE: ${{ needs.build.outputs.artifact }}.zip
         run: |
           legacy="PCLink-${TAG#v}-windows-x64.zip"
           mkdir pclink-package
-          unzip -q "$ZIP" -d pclink-package
+          unzip -q "$PACKAGE" -d pclink-package
           mv pclink-package/pcmole pclink-package/PCLink
           cp pclink-package/PCLink/pcmole.exe pclink-package/PCLink/pclink.exe
           (cd pclink-package && zip -q -r "../$legacy" PCLink)

@@ -111,6 +111,9 @@ def test_release_carries_the_package_pc_links_updater_accepts():
     assert "mv pclink-package/pcmole pclink-package/PCLink" in workflow
     assert "cp pclink-package/PCLink/pcmole.exe pclink-package/PCLink/pclink.exe" in workflow
     assert workflow.count('"$ZIP" "$LEGACY_ZIP"') == 3   # attached wherever the release's own zip is
+    # zip and unzip read their options from the variables ZIP and UNZIP: the step that runs them has neither
+    step = workflow.split("id: pclink", 1)[1].split("- name:", 1)[0]
+    assert "zip -q -r" in step and not re.search(r"^\s+(ZIP|UNZIP|ZIPOPT):", step, re.M)
 
 
 def test_the_updater_takes_its_own_package_not_pc_links():
