@@ -166,6 +166,8 @@ function Copy-LegacyData {
             Rename-Item -LiteralPath $_.FullName -NewName ("pcmole" + $_.Name.Substring(6)) -Force
         }
     }
+    & icacls.exe $dataDir /setowner "*S-1-5-32-544" /T /L /Q | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "the copies in $dataDir could not be given to the administrators" }
     $latin1 = [Text.Encoding]::GetEncoding(28591)   # every byte survives: only the ASCII of the paths changes
     foreach ($name in @("config.yaml", "config.last-good.yaml")) {
         $file = Join-Path $dataDir $name
@@ -360,13 +362,16 @@ if (Test-Path -LiteralPath $dataDir -PathType Container) {
         $trusted = @("S-1-5-32-544", "S-1-5-18", [Security.Principal.WindowsIdentity]::GetCurrent().User.Value)
         try { $trusted += @(Get-LocalGroupMember -SID "S-1-5-32-544" -ErrorAction Stop | ForEach-Object { $_.SID.Value }) } catch { }
         $foreign = @(Get-ChildItem -LiteralPath $dataDir -Recurse -Force -ErrorAction SilentlyContinue | Where-Object {
-            -not $_.FullName.Substring($dataDir.Length).TrimStart("\").StartsWith("quarantine-") -and $(
-                try { (Get-Acl -LiteralPath $_.FullName).GetOwner([System.Security.Principal.SecurityIdentifier]).Value -notin $trusted }
-                catch { $true })   # an owner that cannot be read is not an administrator's
+            -not $_.FullName.Substring($dataDir.Length).TrimStart("\").StartsWith("quarantine-")
+        } | ForEach-Object {
+            $owner = "an owner that could not be read"   # ... is not an administrator's
+            try { $owner = (Get-Acl -LiteralPath $_.FullName).GetOwner([System.Security.Principal.SecurityIdentifier]).Value }
+            catch { $owner = "$owner ($($_.Exception.Message))" }
+            if ($owner -notin $trusted) { "$($_.FullName)  [$owner]" }
         } | Select-Object -First 20)
         if ($foreign.Count -gt 0) {
             Write-Host "WARNING: these files in $dataDir belong to another account, not to an administrator:" -ForegroundColor Yellow
-            $foreign | ForEach-Object { Write-Host "  $($_.FullName)" -ForegroundColor Yellow }
+            $foreign | ForEach-Object { Write-Host "  $_" -ForegroundColor Yellow }
             Write-Host "A monitored user may have put them there before PC Mole was installed. When PC Mole secures the" -ForegroundColor Yellow
             Write-Host "folder for the first time it moves them into $dataDir\quarantine-<date> and does not use them;" -ForegroundColor Yellow
             Write-Host "in a folder that is secured already they are kept. Check them (config.yaml: especially 'commands:'" -ForegroundColor Yellow
@@ -476,10 +481,10 @@ try {
 if (-not $inPlace) { Remove-Folder $old }
 
 # The new service runs: there is nothing to go back to any more, and what is left of PC Link goes.
-$tookOver = $script:TookOver
+$withData = $script:TookOver   # a name of its own: PowerShell's names are not case-sensitive
 $script:TookOver = $false
-if ($tookOver -or (Get-Service -Name $legacyService -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $legacyDir)) {
-    Remove-Legacy $tookOver
+if ($withData -or (Get-Service -Name $legacyService -ErrorAction SilentlyContinue) -or (Test-Path -LiteralPath $legacyDir)) {
+    Remove-Legacy $withData
 }
 
 # 5. Firewall: the local API port for the Home Assistant integration, for this program only, and only

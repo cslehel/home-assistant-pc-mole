@@ -41,7 +41,7 @@ def test_installer_takes_pc_link_over_and_removes_it_only_when_pc_mole_runs():
     assert "-LiteralPath $legacyData" in copy and "-Destination $dataDir" in copy
     assert "/inheritance:r" in copy and copy.index("/inheritance:r") < copy.index("Copy-Item")   # closed before the secrets arrive
     # what is left of PC Link goes after the new service has started and stayed up
-    assert main.index("Start-Pcmole $exe $script:NewVersion") < main.index("Remove-Legacy $tookOver")
+    assert main.index("Start-Pcmole $exe $script:NewVersion") < main.index("Remove-Legacy $withData")
     remove = _function(script, "Remove-Legacy")
     assert "sc.exe delete $legacyService" in remove and "Remove-Folder $legacyData" in remove
     assert remove.index("if (-not $WithData) { return }") < remove.index("Remove-Folder $legacyData")
@@ -56,7 +56,9 @@ def test_installer_goes_back_to_pc_link_when_the_takeover_fails():
     assert "$legacyData" in undo and "Remove-Folder $legacyData" not in undo and "Remove-Folder $legacyDir" not in undo
     # nothing to go back to once the new service runs
     main = script.split('Write-Host "== Home Assistant PC Mole installer =="', 1)[1]
-    assert main.index("$script:TookOver = $false") < main.index("Remove-Legacy $tookOver")
+    assert main.index("$withData = $script:TookOver") < main.index("$script:TookOver = $false") < main.index("Remove-Legacy $withData")
+    # PowerShell's names are not case-sensitive: a "$tookOver" would be $script:TookOver itself, and false by then
+    assert not re.search(r"\$tookover\b", script.replace("$script:TookOver", ""), re.I)
 
 
 def test_installer_does_not_install_into_pc_links_folder():

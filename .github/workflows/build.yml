@@ -264,8 +264,11 @@ jobs:
           $run = Start-Process powershell.exe -Wait -PassThru -NoNewWindow -RedirectStandardOutput "$oldData\update-install.log" -ArgumentList @(
             "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", "`"$stage\PCLink\install.ps1`"",
             "-InstallDir", "`"$env:ProgramFiles\PCLink`"", "-NoPause")
-          Get-Content "$oldData\update-install.log" -ErrorAction SilentlyContinue
+          $output = Get-Content "$oldData\update-install.log" -Raw -ErrorAction SilentlyContinue
+          Write-Host $output
           if ($run.ExitCode) { throw "the takeover failed with exit code $($run.ExitCode)" }
+          if ($output -match "belong to another account") { throw "the copied data was not the administrators'" }
+          if ($output -notmatch "PC Link's settings and statistics are now in") { throw "PC Link's data folder was not dealt with" }
 
           $svc = Get-CimInstance Win32_Service -Filter "Name='pcmole'"
           if (-not $svc -or $svc.State -ne "Running") { throw "the pcmole service is not running after the takeover" }
