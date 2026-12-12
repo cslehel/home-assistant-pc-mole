@@ -7,8 +7,8 @@ import re
 import pytest
 import yaml
 
-from pclink import __main__ as cli
-from pclink.config import Config
+from pcmole import __main__ as cli
+from pcmole.config import Config
 
 EXAMPLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "config.example.yaml")
 
@@ -106,7 +106,7 @@ def test_https_certificate_is_made_once_and_kept(tmp_path, capsys):
     api = Config.load(str(cfg)).api
     assert api.tls_cert == str(tmp_path / cli.CERT_FILE) and os.path.isfile(api.tls_key)
     fingerprint = re.search(r"\b[0-9a-f]{64}\b", out).group(0)
-    from pclink.api import cert_fingerprint
+    from pcmole.api import cert_fingerprint
 
     assert cert_fingerprint(api.tls_cert) == fingerprint and api.token in out and "https://0.0.0.0:47392/" in out
     before = cfg.read_text(encoding="utf-8")

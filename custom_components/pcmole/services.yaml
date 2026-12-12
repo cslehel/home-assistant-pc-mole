@@ -1,0 +1,366 @@
+# Field structure only; names and descriptions live in strings.json / translations.
+add_minutes:
+  fields:
+    device_id: &device
+      selector: {device: {integration: pcmole, multiple: true}}
+    user: &user
+      required: true
+      example: kevin
+      selector: {text: {}}
+    minutes:
+      required: true
+      example: 30
+      selector: {number: {min: 1, max: 1440, unit_of_measurement: min}}
+    pin: &pin
+      selector: {text: {type: password}}
+earn:
+  fields:
+    device_id: *device
+    user: *user
+    minutes:
+      required: true
+      example: 30
+      selector: {number: {min: 1, max: 1440, unit_of_measurement: min}}
+    reason:
+      example: Homework done
+      selector: {text: {}}
+    pin: *pin
+reward:
+  fields:
+    device_id: *device
+    user: *user
+    name:
+      required: true
+      example: Homework done
+      selector: {text: {}}
+    pin: *pin
+set_limit:
+  fields:
+    device_id: *device
+    user: *user
+    scope:
+      required: true
+      default: today
+      selector: {select: {options: [today, weekday, weekend, weekly]}}
+    minutes:
+      example: 120
+      selector: {number: {min: 0, max: 10080, unit_of_measurement: min}}
+    pin: *pin
+clear_overrides:
+  fields:
+    device_id: *device
+    user: *user
+    pin: *pin
+block:
+  fields:
+    device_id: *device
+    user: *user
+unblock:
+  fields:
+    device_id: *device
+    user: *user
+    pin: *pin
+focus:
+  fields:
+    device_id: *device
+    user: *user
+    minutes:
+      example: 45
+      selector: {number: {min: 1, max: 1440, unit_of_measurement: min}}
+    allow:
+      example: '["docs.google.com", "winword.exe"]'
+      selector: {object: {}}
+    pin: *pin
+focus_off:
+  fields:
+    device_id: *device
+    user: *user
+    pin: *pin
+extend_bedtime:
+  fields:
+    device_id: *device
+    user: *user
+    minutes:
+      default: 30
+      selector: {number: {min: 1, max: 480, unit_of_measurement: min}}
+    pin: *pin
+rule_enabled:
+  fields:
+    device_id: *device
+    user: *user
+    rule:
+      required: true
+      example: YouTube
+      selector: {text: {}}
+    enabled:
+      required: true
+      default: true
+      selector: {boolean: {}}
+    pin: *pin
+rule_limit:
+  fields:
+    device_id: *device
+    user: *user
+    rule:
+      required: true
+      example: YouTube
+      selector: {text: {}}
+    minutes:
+      example: 30
+      selector: {number: {min: 0, max: 10080, unit_of_measurement: min}}
+    scope:
+      default: today
+      selector: {select: {options: [today, weekly]}}
+    pin: *pin
+set_rule:
+  fields:
+    device_id: *device
+    user: *user
+    rule:
+      required: true
+      example: Roblox
+      selector: {text: {}}
+    apps:
+      example: "[RobloxPlayerBeta.exe]"
+      selector: {text: {multiple: true}}
+    sites:
+      example: "[roblox.com]"
+      selector: {text: {multiple: true}}
+    categories:
+      example: "[video]"
+      selector: {text: {multiple: true}}
+    daily_limit_minutes:
+      example: "{weekdays: 30, weekend: 60}"
+      selector: {object: {}}
+    weekly_limit_minutes:
+      example: 300
+      selector: {object: {}}
+    allowed_hours:
+      example: "16:00-19:00"
+      selector: {object: {}}
+    blocked:
+      selector: {boolean: {}}
+    rule_action:
+      selector: {select: {options: [close, warn]}}
+    message:
+      selector: {text: {}}
+    pin: *pin
+remove_rule:
+  fields:
+    device_id: *device
+    user: *user
+    rule:
+      required: true
+      example: Roblox
+      selector: {text: {}}
+    pin: *pin
+display:
+  fields:
+    device_id: *device
+    user:
+      example: kevin
+      selector: {text: {}}
+    enabled:
+      required: true
+      default: false
+      selector: {boolean: {}}
+breaks:
+  fields:
+    device_id: *device
+    user: *user
+    enabled:
+      required: true
+      default: true
+      selector: {boolean: {}}
+notify:
+  fields:
+    device_id: *device
+    user:
+      example: kevin
+      selector: {text: {}}
+    title:
+      example: Dinner
+      selector: {text: {}}
+    message:
+      required: true
+      example: Dinner is ready in 10 minutes
+      selector: {text: {}}
+    level:
+      default: info
+      selector: {select: {options: [info, warning, error]}}
+logoff:
+  fields:
+    device_id: *device
+    user:
+      example: kevin
+      selector: {text: {}}
+lock:
+  fields:
+    device_id: *device
+    user:
+      example: kevin
+      selector: {text: {}}
+volume:
+  fields:
+    device_id: *device
+    user:
+      example: kevin
+      selector: {text: {}}
+    level:
+      example: 30
+      selector: {number: {min: 0, max: 100, unit_of_measurement: "%"}}
+    muted:
+      selector: {boolean: {}}
+screenshot:
+  fields:
+    device_id: *device
+    user: *user
+    pin: *pin
+launch:
+  fields:
+    device_id: *device
+    name:
+      example: Minecraft
+      selector: {text: {}}
+    command:
+      example: 'C:\Program Files\App\app.exe'
+      selector: {text: {}}
+    user:
+      example: kevin
+      selector: {text: {}}
+close_app:
+  fields:
+    device_id: *device
+    name:
+      example: Minecraft
+      selector: {text: {}}
+    process:
+      example: javaw.exe
+      selector: {text: {}}
+    user:
+      example: kevin
+      selector: {text: {}}
+power:
+  fields:
+    device_id: *device
+    action:
+      required: true
+      default: shutdown
+      selector: {select: {options: [shutdown, reboot, sleep, hibernate, cancel_shutdown]}}
+    delay:
+      example: 60
+      selector: {number: {min: 0, max: 86400, unit_of_measurement: s}}
+    message:
+      example: Shutting down for the night
+      selector: {text: {}}
+wake_on_lan:
+  fields:
+    device_id: *device
+    mac:
+      required: true
+      example: AA:BB:CC:DD:EE:FF
+      selector: {text: {}}
+    broadcast:
+      example: 192.168.1.255
+      selector: {text: {}}
+    port:
+      example: 9
+      selector: {number: {min: 1, max: 65535}}
+pin:
+  fields:
+    device_id: *device
+    pin:
+      required: true
+      selector: {text: {type: password}}
+pin_lock:
+  fields:
+    device_id: *device
+parent_present:
+  fields:
+    device_id: *device
+    present:
+      required: true
+      default: true
+      selector: {boolean: {}}
+    pin: *pin
+block_item:
+  fields:
+    device_id: *device
+    user: *user
+    item:
+      required: true
+      example: youtube.com
+      selector: {text: {}}
+unblock_item:
+  fields:
+    device_id: *device
+    user: *user
+    item:
+      required: true
+      example: youtube.com
+      selector: {text: {}}
+    pin: *pin
+usage_report:
+  fields:
+    device_id: *device
+    user: *user
+    hours:
+      default: 10
+      selector: {number: {min: 1, max: 336, unit_of_measurement: h}}
+answer_time_request:
+  fields:
+    device_id: *device
+    user: *user
+    approve:
+      required: true
+      default: true
+      selector: {boolean: {}}
+    minutes:
+      example: 30
+      selector: {number: {min: 1, max: 1440, unit_of_measurement: min}}
+    pin: *pin
+set_profile:
+  fields:
+    device_id: *device
+    user:
+      example: kevin
+      selector: {text: {}}
+    profile:
+      required: true
+      example: holiday
+      selector: {text: {}}
+    pin: *pin
+reload_config:
+  fields:
+    device_id: *device
+set_workplace:
+  fields:
+    device_id: *device
+    work_apps:
+      example: "[excel.exe, winword.exe, outlook.exe]"
+      selector: {text: {multiple: true}}
+    work_sites:
+      example: "[office.com, github.com]"
+      selector: {text: {multiple: true}}
+    work_categories:
+      example: "[education]"
+      selector: {text: {multiple: true}}
+    work_hours:
+      example: "mon-fri 08:00-17:00; sat off"
+      selector: {text: {}}
+    add:
+      example: "[code.exe, gitlab.com]"
+      selector: {text: {multiple: true}}
+    remove:
+      example: "[spotify.exe]"
+      selector: {text: {multiple: true}}
+    reset:
+      selector: {boolean: {}}
+command:
+  fields:
+    device_id: *device
+    data:
+      required: true
+      example: '{"action": "add_minutes", "user": "kevin", "minutes": 20}'
+      selector: {object: {}}
+    pin: *pin

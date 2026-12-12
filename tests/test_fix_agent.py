@@ -9,13 +9,13 @@ import types
 
 import pytest
 
-from pclink.config import TelemetryConfig, WindowsUpdateConfig
+from pcmole.config import TelemetryConfig, WindowsUpdateConfig
 
 
 # -- telemetry ---------------------------------------------------------------------------------
 
 def test_top_processes_leave_out_the_idle_process():
-    from pclink.telemetry import group_processes
+    from pcmole.telemetry import group_processes
 
     rows = [(0, "System Idle Process", 760.0, 8192), (4, "System", 8.0, 1 << 20),
             (10, "game.exe", 160.0, 900 << 20), (11, "game.exe", 40.0, 100 << 20), (12, "chrome.exe", 16.0, 2000 << 20)]
@@ -29,7 +29,7 @@ def test_top_processes_leave_out_the_idle_process():
 
 
 def test_primary_interface_is_the_one_with_the_default_route():
-    from pclink.telemetry import choose_primary, directed_broadcast
+    from pcmole.telemetry import choose_primary, directed_broadcast
 
     nics = [
         {"name": "VMware Network Adapter VMnet1", "mac": "00:50:56:C0:00:01", "ipv4": "192.168.171.1", "up": True},
@@ -48,7 +48,7 @@ def test_primary_interface_is_the_one_with_the_default_route():
 
 
 def test_telemetry_snapshot_reports_broadcast_and_never_scans_processes(monkeypatch):
-    from pclink import telemetry
+    from pcmole import telemetry
 
     monkeypatch.setattr(telemetry, "default_route_ip", lambda: None)
     cfg = TelemetryConfig()
@@ -67,7 +67,7 @@ def test_telemetry_snapshot_reports_broadcast_and_never_scans_processes(monkeypa
 
 
 def test_background_value_keeps_the_last_good_result():
-    from pclink.telemetry import Background
+    from pcmole.telemetry import Background
 
     results = iter([1, RuntimeError("boom"), 3])
 
@@ -89,7 +89,7 @@ def test_background_value_keeps_the_last_good_result():
 
 
 def test_background_worker_refreshes_without_blocking_the_reader():
-    from pclink.telemetry import Background
+    from pcmole.telemetry import Background
 
     started = threading.Event()
 
@@ -109,7 +109,7 @@ def test_background_worker_refreshes_without_blocking_the_reader():
 # -- GPU ---------------------------------------------------------------------------------------
 
 def test_gpu_engines_are_aggregated_per_adapter():
-    from pclink.gpu import aggregate_gpu_engines, busiest
+    from pcmole.gpu import aggregate_gpu_engines, busiest
 
     values = {
         "pid_1_luid_0x00000000_0x0000AAAA_phys_0_eng_0_engtype_3D": 30.0,
@@ -156,7 +156,7 @@ class FakePdh:
 
 
 def test_pdh_gpu_uses_one_english_wildcard_counter_and_sees_new_processes():
-    from pclink.gpu import PdhGpu
+    from pcmole.gpu import PdhGpu
 
     pdh = FakePdh()
     gpu = PdhGpu(pdh)
@@ -222,7 +222,7 @@ class FakeNvml:
 
 
 def test_nvml_reads_every_gpu_and_recovers_after_a_driver_update(monkeypatch):
-    from pclink.gpu import GpuReader, NvmlGpu
+    from pcmole.gpu import GpuReader, NvmlGpu
 
     nv = FakeNvml([5, 80])
     gpu = NvmlGpu(nv)
@@ -254,7 +254,7 @@ def test_nvml_reads_every_gpu_and_recovers_after_a_driver_update(monkeypatch):
 # -- devices ------------------------------------------------------------------------------------
 
 def test_empty_card_reader_slots_are_not_counted():
-    from pclink.devices import drive_entry
+    from pcmole.devices import drive_entry
 
     assert drive_entry("C:\\", "NTFS", "rw,fixed", (100, 50)) is None
     stick = drive_entry("E:\\", "FAT32", "rw,removable", (32 * 1024 ** 3, 16 * 1024 ** 3))
@@ -265,7 +265,7 @@ def test_empty_card_reader_slots_are_not_counted():
 
 
 def test_device_snapshot_is_read_from_the_worker_result(monkeypatch):
-    from pclink import devices
+    from pcmole import devices
 
     calls = []
     monkeypatch.setattr(devices, "usb_devices", lambda: calls.append("usb") or [
@@ -297,7 +297,7 @@ def test_device_snapshot_is_read_from_the_worker_result(monkeypatch):
 # -- Windows Update ------------------------------------------------------------------------------
 
 def test_pending_file_renames_alone_are_no_reason_to_restart():
-    from pclink.winupdate import reboot_verdict
+    from pcmole.winupdate import reboot_verdict
 
     assert reboot_verdict(["pending file renames"]) == (False, [])
     assert reboot_verdict([]) == (False, [])
@@ -306,7 +306,7 @@ def test_pending_file_renames_alone_are_no_reason_to_restart():
 
 
 def _update(allow=True):
-    from pclink.winupdate import WindowsUpdate
+    from pcmole.winupdate import WindowsUpdate
 
     cfg = WindowsUpdateConfig()
     cfg.allow_install = allow
@@ -314,7 +314,7 @@ def _update(allow=True):
 
 
 def test_update_install_does_not_block_and_reports_honestly(monkeypatch):
-    from pclink import winupdate
+    from pcmole import winupdate
 
     monkeypatch.setattr(winupdate, "_IS_WIN", False)
     assert _update(allow=False).install() is False
@@ -347,7 +347,7 @@ def test_update_install_does_not_block_and_reports_honestly(monkeypatch):
 
 
 def test_usoclient_exit_code_counts(monkeypatch):
-    from pclink import winupdate
+    from pcmole import winupdate
 
     monkeypatch.setattr(winupdate, "_IS_WIN", True)
     codes = iter([0, 1])
@@ -370,7 +370,7 @@ def test_usoclient_exit_code_counts(monkeypatch):
 
 
 def test_update_search_does_not_change_a_snapshot_already_handed_out(monkeypatch):
-    from pclink import winupdate
+    from pcmole import winupdate
 
     monkeypatch.setattr(winupdate, "_IS_WIN", True)
 
@@ -391,7 +391,7 @@ def test_update_search_does_not_change_a_snapshot_already_handed_out(monkeypatch
 # -- hardware sensors -----------------------------------------------------------------------------
 
 def test_sensor_group_captions_map_to_types():
-    from pclink.hwsensors import group_sensor_type, image_hardware_type
+    from pcmole.hwsensors import group_sensor_type, image_hardware_type
 
     for caption, expected in (("Temperatures", "temperature"), ("Fans", "fan"), ("Load", "load"), ("Powers", "power"),
                               ("Frequencies", "frequency"), ("Energies", "energy"), ("Small Data", "smalldata"),
@@ -405,7 +405,7 @@ def test_sensor_group_captions_map_to_types():
 
 
 def test_lhm_http_tree_is_read_with_the_right_types():
-    from pclink.hwsensors import LhmHttpBackend
+    from pcmole.hwsensors import LhmHttpBackend
 
     backend = LhmHttpBackend.__new__(LhmHttpBackend)
     hw = {"Text": "Board", "ImageURL": "images_icon/mainboard.png", "Children": [
@@ -420,7 +420,7 @@ def test_lhm_http_tree_is_read_with_the_right_types():
 
 
 def test_slow_sensor_reads_do_not_make_the_readings_stale():
-    from pclink.hwsensors import read_pause, stale_after
+    from pcmole.hwsensors import read_pause, stale_after
 
     assert read_pause(10, 0.5) == 10 and read_pause(10, 20) == 80 and read_pause(10, 500) == 300
     for elapsed in (0.1, 5, 16, 40, 120):
@@ -433,7 +433,7 @@ def test_slow_sensor_reads_do_not_make_the_readings_stale():
 # -- agent: foreground / closing -------------------------------------------------------------------
 
 def test_close_requests_check_the_creation_time():
-    from pclink.agent.win_activity import close_process, created_matches
+    from pcmole.agent.win_activity import close_process, created_matches
 
     assert created_matches(0.0, 1234.5)                      # the service did not say: only the name is checked
     assert created_matches(1000.0, 1000.6) and created_matches(1000.0, 999.4)
@@ -444,23 +444,23 @@ def test_close_requests_check_the_creation_time():
 
 
 def test_agent_never_closes_itself_its_parent_or_the_shell(monkeypatch):
-    from pclink.agent import win_activity as w
-    from pclink.rules import NEVER_CLOSE
+    from pcmole.agent import win_activity as w
+    from pcmole.rules import NEVER_CLOSE
 
     assert NEVER_CLOSE <= w._PROTECTED                        # the agent refuses at least what the service refuses
-    assert {"pclink.exe", "pclink-agent.exe"} <= w._PROTECTED
+    assert {"pcmole.exe", "pcmole-agent.exe"} <= w._PROTECTED
     assert {os.getpid(), os.getppid()} <= w.protected_pids()
-    monkeypatch.setenv("PCLINK_SERVICE_PID", "4242")
+    monkeypatch.setenv("PCMOLE_SERVICE_PID", "4242")
     assert 4242 in w.protected_pids()
-    monkeypatch.setenv("PCLINK_SERVICE_PID", "nonsense")
+    monkeypatch.setenv("PCMOLE_SERVICE_PID", "nonsense")
     assert os.getpid() in w.protected_pids()
     assert w.close_process(os.getppid(), "") == 0             # whatever it is called
-    for name in ("explorer.exe", "ApplicationFrameHost.exe", "LogonUI.exe", "pclink.exe"):
+    for name in ("explorer.exe", "ApplicationFrameHost.exe", "LogonUI.exe", "pcmole.exe"):
         assert w.close_process(0, name) == 0
 
 
 def test_uac_prompt_is_not_a_locked_session():
-    from pclink.agent.win_activity import injection_blocked, secure_desktop_means_locked
+    from pcmole.agent.win_activity import injection_blocked, secure_desktop_means_locked
 
     assert not secure_desktop_means_locked("Default", None)
     assert secure_desktop_means_locked("Winlogon", True) and secure_desktop_means_locked(None, True)
@@ -473,7 +473,7 @@ def test_uac_prompt_is_not_a_locked_session():
 
 
 def test_foreground_reports_the_creation_time():
-    from pclink.agent.win_activity import Win32Activity
+    from pcmole.agent.win_activity import Win32Activity
 
     class Proc:
         def create_time(self):
@@ -495,7 +495,7 @@ def test_foreground_reports_the_creation_time():
 # -- agent: presence ---------------------------------------------------------------------------------
 
 def test_joystick_buttons_count_when_they_change():
-    from pclink.agent.win_presence import joystick_used
+    from pcmole.agent.win_presence import joystick_used
 
     rest = ((32767, 32767, 0, 0), 65535, 0b100)                  # a switch that is always "pressed"
     assert not joystick_used(None, rest[0], rest[1], rest[2])    # the first look only records
@@ -507,7 +507,7 @@ def test_joystick_buttons_count_when_they_change():
 
 
 def test_machine_wide_signals_need_this_seat_to_agree_on_multiseat():
-    from pclink.agent import win_presence as p
+    from pcmole.agent import win_presence as p
 
     assert p.machine_wide_counts(False, False, False, False)             # one seat: the signal is ours
     assert not p.machine_wide_counts(True, False, False, False)          # another seat may be the one watching a film
@@ -520,7 +520,7 @@ def test_machine_wide_signals_need_this_seat_to_agree_on_multiseat():
 
 
 def test_toasts_are_known_to_be_suppressed():
-    from pclink.agent.win_presence import (QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE,
+    from pcmole.agent.win_presence import (QUNS_ACCEPTS_NOTIFICATIONS, QUNS_BUSY, QUNS_NOT_PRESENT, QUNS_PRESENTATION_MODE,
                                            QUNS_QUIET_TIME, QUNS_RUNNING_D3D_FULL_SCREEN, toast_suppressed)
 
     for state in (QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN, QUNS_PRESENTATION_MODE, QUNS_QUIET_TIME):
@@ -532,7 +532,7 @@ def test_toasts_are_known_to_be_suppressed():
 # -- agent: screenshots --------------------------------------------------------------------------------
 
 def test_screenshot_is_shrunk_until_it_fits():
-    from pclink.agent.capture import MIN_JPEG_QUALITY, fit_capture, image_budget
+    from pcmole.agent.capture import MIN_JPEG_QUALITY, fit_capture, image_budget
 
     assert image_budget(8 * 1024 * 1024) < 6 * 1024 * 1024               # base64 and the rest of the message fit
     assert (image_budget(8 * 1024 * 1024) * 4 // 3) + 4096 < 8 * 1024 * 1024
@@ -566,7 +566,7 @@ def test_screenshot_is_shrunk_until_it_fits():
 # -- agent: browser address ------------------------------------------------------------------------------
 
 def test_url_cache_rules():
-    from pclink.agent.browser_url import (MIN_WALK_SECONDS, READ_NONE, READ_TYPING, READ_URL, RECHECK_SECONDS, UrlCache)
+    from pcmole.agent.browser_url import (MIN_WALK_SECONDS, READ_NONE, READ_TYPING, READ_URL, RECHECK_SECONDS, UrlCache)
 
     c = UrlCache()
     assert c.due(1, "Home", 0.0)
@@ -603,7 +603,7 @@ def test_url_cache_rules():
 
 
 def test_toolbar_search_never_enters_the_page():
-    from pclink.agent.browser_url import BrowserUrlReader, toolbar_step
+    from pcmole.agent.browser_url import BrowserUrlReader, toolbar_step
 
     assert toolbar_step(50004, "", "OmniboxViewViews", "") == "match"
     assert toolbar_step(50003, "urlbar-input", "", "") == "match"                  # Firefox: a combo box
@@ -639,7 +639,7 @@ def test_toolbar_search_never_enters_the_page():
 
 
 def test_reader_reports_the_full_host_and_survives_a_hanging_browser(monkeypatch):
-    from pclink.agent import browser_url as b
+    from pcmole.agent import browser_url as b
 
     assert b.BrowserUrlReader.host_of("https://Mail.Example.co.uk/inbox") == "mail.example.co.uk"
     assert b.BrowserUrlReader.host_of("www.example.com/x") == "www.example.com"
@@ -674,7 +674,7 @@ def test_reader_reports_the_full_host_and_survives_a_hanging_browser(monkeypatch
 # -- agent: tray and notifications ------------------------------------------------------------------------
 
 def test_balloons_are_queued_not_overwritten():
-    from pclink.agent.tray import BALLOON_GAP_SECONDS, TrayIcon, balloon_wait
+    from pcmole.agent.tray import BALLOON_GAP_SECONDS, TrayIcon, balloon_wait
 
     assert balloon_wait(10.0, 0.0) == 0.0 and balloon_wait(10.0, 9.0) == BALLOON_GAP_SECONDS - 1.0
     assert balloon_wait(5.0, 9.0) == 0.0
@@ -682,7 +682,7 @@ def test_balloons_are_queued_not_overwritten():
     tray._enabled, tray._hwnd, tray._icon_added = True, 1, True
     tray._WM_BALLOON = 0x400 + 22
     tray.notify("Time", "5 minutes left", "warning")
-    tray.notify("PC Link", "A parent took a screenshot of this screen.", "info")
+    tray.notify("PC Mole", "A parent took a screenshot of this screen.", "info")
     assert [b[1] for b in tray._balloons] == ["5 minutes left", "A parent took a screenshot of this screen."]
     shown, timers = [], []
     tray._show_balloon = shown.append
@@ -696,7 +696,7 @@ def test_balloons_are_queued_not_overwritten():
 
 
 def test_warnings_reach_a_user_in_a_full_screen_game():
-    from pclink.agent.main import (VIA_BALLOON, VIA_BOX, VIA_NONE, VIA_QUIET, message_box_style, notify_outcome, notify_plan)
+    from pcmole.agent.main import (VIA_BALLOON, VIA_BOX, VIA_NONE, VIA_QUIET, message_box_style, notify_outcome, notify_plan)
 
     assert notify_plan("info", True, False) == (True, False)
     assert notify_plan("warning", True, False) == (True, False)              # a toast is enough when it is shown
@@ -715,12 +715,12 @@ def test_warnings_reach_a_user_in_a_full_screen_game():
 
 def _bare_agent():
     """An Agent without its Windows parts, for the logic around them."""
-    from pclink.agent.main import Agent
+    from pcmole.agent.main import Agent
 
     agent = Agent.__new__(Agent)
     agent.sent, agent.tray_states = [], []
     agent.client = types.SimpleNamespace(connected=threading.Event(), send=lambda m: agent.sent.append(m) or True)
-    from pclink.agent.tray import RequestGuard
+    from pcmole.agent.tray import RequestGuard
 
     agent.offers, agent.balloons = [], []
     agent.tray = types.SimpleNamespace(update=lambda state, tooltip=None, detail=None: agent.tray_states.append((state, detail)),
@@ -755,8 +755,8 @@ def test_tray_never_stays_on_connecting_once_connected():
 
 
 def test_notify_answers_the_service(monkeypatch):
-    from pclink.agent import main
-    from pclink.agent.win_presence import QUNS_RUNNING_D3D_FULL_SCREEN
+    from pcmole.agent import main
+    from pcmole.agent.win_presence import QUNS_RUNNING_D3D_FULL_SCREEN
 
     agent = _bare_agent()
     boxes = []
@@ -775,7 +775,7 @@ def test_notify_answers_the_service(monkeypatch):
 
 
 def test_report_carries_host_agent_pid_and_creation_time():
-    from pclink.models import AgentReport, ForegroundInfo
+    from pcmole.models import AgentReport, ForegroundInfo
 
     agent = _bare_agent()
     report = AgentReport(session_id=3, ts=1.0, foreground=ForegroundInfo(pid=7, name="chrome.exe", title="t"),
@@ -789,7 +789,7 @@ def test_report_carries_host_agent_pid_and_creation_time():
 
 
 def test_watchdog_decides_when_the_poll_hangs():
-    from pclink.agent.main import Watchdog
+    from pcmole.agent.main import Watchdog
 
     w = Watchdog(limit=60, period=5)
     assert not w.expired(0.0)                                                # nothing sampled yet: the clock starts
@@ -806,9 +806,9 @@ def test_watchdog_decides_when_the_poll_hangs():
 
 
 def test_launched_programs_do_not_get_the_agent_token():
-    from pclink.agent.main import child_environment
+    from pcmole.agent.main import child_environment
 
-    env = {"PATH": "C:\\Windows", "PCLINK_AGENT_TOKEN": "secret", "PCLINK_IPC_PORT": "47391", "pclink_session": "2",
+    env = {"PATH": "C:\\Windows", "PCMOLE_AGENT_TOKEN": "secret", "PCMOLE_IPC_PORT": "47391", "pcmole_session": "2",
            "USERNAME": "kid"}
     assert child_environment(env) == {"PATH": "C:\\Windows", "USERNAME": "kid"}
 
@@ -816,7 +816,7 @@ def test_launched_programs_do_not_get_the_agent_token():
 def test_gsmtc_read_has_a_deadline(monkeypatch):
     import asyncio
 
-    from pclink.agent import media
+    from pcmole.agent import media
 
     monkeypatch.setattr(media, "GSMTC_TIMEOUT_SECONDS", 0.05)
     reader = media.MediaInfoReader(False)

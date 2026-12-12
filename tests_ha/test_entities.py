@@ -7,7 +7,7 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events
 
-from custom_components.pclink.const import DOMAIN, EVENT_TYPE
+from custom_components.pcmole.const import DOMAIN, EVENT_TYPE
 
 
 async def setup_entry(hass: HomeAssistant, entry_data) -> MockConfigEntry:
@@ -54,7 +54,7 @@ async def test_entities_are_created_from_the_catalog(hass: HomeAssistant, fake_c
     registry = er.async_get(hass)
     assert registry.async_get("switch.testpc_time_limits").entity_category == "config"
     assert registry.async_get("sensor.testpc_last_boot").entity_category == "diagnostic"
-    assert registry.async_get("sensor.testpc_cpu_usage").unique_id == "pclink_testpc_cpu_percent"
+    assert registry.async_get("sensor.testpc_cpu_usage").unique_id == "pcmole_testpc_cpu_percent"
     assert registry.async_get("sensor.testpc_cpu_usage").device_id == device.id
     # the websocket was opened and asked for state + catalog
     assert client.ws_connects == 1 and [m["type"] for m in client.ws.sent] == ["status", "entities"]
@@ -122,7 +122,7 @@ async def test_pushed_state_events_and_new_entities(hass: HomeAssistant, fake_cl
     assert events[0].data["pc_id"] == "testpc"
     # a new catalog (e.g. after a config reload on the PC) adds entities without a restart
     catalog = client.catalog
-    catalog["entities"].append({"unique_id": "pclink_testpc_user_sarah_status", "key": "user_sarah_status", "platform": "sensor",
+    catalog["entities"].append({"unique_id": "pcmole_testpc_user_sarah_status", "key": "user_sarah_status", "platform": "sensor",
                                "name": "Sarah status", "value": "status", "source": "user", "user": "sarah", "user_name": "Sarah"})
     catalog["users"]["sarah"] = {"name": "Sarah", "managed": True}
     users["sarah"] = {"user": "sarah", "status": "idle"}
@@ -140,8 +140,8 @@ async def test_lost_connection_marks_entities_unavailable(hass: HomeAssistant, f
     ws.push({"type": "hello", "writable": True, "status": client.health_doc})
     await hass.async_block_till_done()
     assert hass.states.get("sensor.testpc_cpu_usage").state == "12.5"
-    from custom_components.pclink.api import PclinkConnectionError
-    client.fail = PclinkConnectionError("gone")  # REST also fails now
+    from custom_components.pcmole.api import PcmoleConnectionError
+    client.fail = PcmoleConnectionError("gone")  # REST also fails now
     await ws.close()
     await hass.async_block_till_done()
     assert hass.states.get("sensor.testpc_cpu_usage").state == "unavailable"

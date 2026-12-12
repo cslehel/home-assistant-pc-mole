@@ -5,8 +5,8 @@ import types
 
 import pytest
 
-from pclink.agent import tray as traymod
-from pclink.agent import win_activity as w
+from pcmole.agent import tray as traymod
+from pcmole.agent import win_activity as w
 
 
 def service_reads_as_failure(result: str) -> bool:
@@ -120,7 +120,7 @@ def test_menu_shows_the_entry_only_when_amounts_are_offered(monkeypatch):
 
 def _agent(connected=True):
     """An Agent without its Windows parts (the same idea as in test_fix_agent.py)."""
-    from pclink.agent.main import Agent
+    from pcmole.agent.main import Agent
 
     agent = Agent.__new__(Agent)
     agent.sent, agent.tray_states, agent.offers, agent.balloons = [], [], [], []
@@ -139,7 +139,7 @@ def _agent(connected=True):
 
 
 def test_status_drives_the_menu_and_a_click_sends_one_request(monkeypatch):
-    from pclink.agent import main
+    from pcmole.agent import main
 
     clock = [1000.0]
     monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
@@ -166,7 +166,7 @@ def test_status_drives_the_menu_and_a_click_sends_one_request(monkeypatch):
 
 
 def test_request_that_cannot_be_sent_says_so_and_may_be_repeated(monkeypatch):
-    from pclink.agent import main
+    from pcmole.agent import main
 
     clock = [50.0]
     monkeypatch.setattr(main.time, "monotonic", lambda: clock[0])
@@ -235,7 +235,7 @@ def test_every_refusal_path_tells_the_service_why():
 
 
 def test_agent_replies_to_every_close_request(monkeypatch):
-    from pclink.agent import main
+    from pcmole.agent import main
 
     agent = _agent()
     outcomes = iter(["terminated 1", w.WHY_REUSED, "terminated 0"])
@@ -255,9 +255,9 @@ def test_agent_replies_to_every_close_request(monkeypatch):
 
 
 def test_service_settings_are_used(monkeypatch):
-    from pclink.agent.main import Watchdog
+    from pcmole.agent.main import Watchdog
 
-    monkeypatch.setenv("PCLINK_SERVICE_PID", "31337")
+    monkeypatch.setenv("PCMOLE_SERVICE_PID", "31337")
     assert 31337 in w.protected_pids()
     assert w.close_process(31337, "") == 0                                        # whatever the request names
     why = []

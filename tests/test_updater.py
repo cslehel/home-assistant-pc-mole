@@ -7,19 +7,19 @@ from datetime import datetime
 import pytest
 import yaml
 
-from pclink import updater as up
-from pclink.config import Config, ConfigError, UpdatesConfig
-from pclink.core import Orchestrator
-from pclink.entities import EntityFactory
-from pclink.store import Store
+from pcmole import updater as up
+from pcmole.config import Config, ConfigError, UpdatesConfig
+from pcmole.core import Orchestrator
+from pcmole.entities import EntityFactory
+from pcmole.store import Store
 
 from .test_orchestrator import FakeApi, FakeBlocker, FakeSessions
 
 
 def release(tag="v0.4.0", digest="sha256:" + "0" * 64, **extra):
     return {"tag_name": tag, "html_url": f"https://github.com/o/r/releases/tag/{tag}", "body": "Notes\n\n- a fix",
-            "assets": [{"name": f"PCLink-{tag.lstrip('v')}-windows-x64.zip", "digest": digest,
-                        "browser_download_url": f"https://github.com/o/r/releases/download/{tag}/PCLink.zip"}], **extra}
+            "assets": [{"name": f"pcmole-{tag.lstrip('v')}-windows-x64.zip", "digest": digest,
+                        "browser_download_url": f"https://github.com/o/r/releases/download/{tag}/pcmole.zip"}], **extra}
 
 
 def make(installed="0.3.0", fetch=None, can_install=True, tmp_path=None, **cfg):
@@ -40,16 +40,16 @@ def test_check_reports_a_newer_release_once():
     upd._check()
     upd._check()
     snap = upd.snapshot()
-    assert snap["pclink_installed_version"] == "0.3.0" and snap["pclink_latest_version"] == "0.4.0"
-    assert snap["pclink_update_available"] is True and snap["pclink_update_info"]["can_install"] is True
-    assert snap["pclink_update_release_url"].startswith("https://github.com/")
-    assert events == ["pclink_update_available"]
+    assert snap["pcmole_installed_version"] == "0.3.0" and snap["pcmole_latest_version"] == "0.4.0"
+    assert snap["pcmole_update_available"] is True and snap["pcmole_update_info"]["can_install"] is True
+    assert snap["pcmole_update_release_url"].startswith("https://github.com/")
+    assert events == ["pcmole_update_available"]
 
 
 def test_same_or_older_release_is_not_an_update():
     upd, events = make(installed="0.4.0")
     upd._check()
-    assert upd.snapshot()["pclink_update_available"] is False and events == []
+    assert upd.snapshot()["pcmole_update_available"] is False and events == []
     assert upd.install() == (False, "no newer version is known; check for updates first")
 
 
@@ -60,7 +60,7 @@ def test_failed_check_keeps_running():
     upd, _ = make(fetch=boom)
     upd._check()
     snap = upd.snapshot()
-    assert snap["pclink_update_info"]["status"] == "error" and snap["pclink_latest_version"] == "0.3.0"
+    assert snap["pcmole_update_info"]["status"] == "error" and snap["pcmole_latest_version"] == "0.3.0"
 
 
 def test_prereleases_and_drafts_are_skipped_unless_asked_for():
@@ -73,7 +73,7 @@ def test_prereleases_and_drafts_are_skipped_unless_asked_for():
 def test_install_is_refused_when_not_possible():
     upd, _ = make(can_install=False)
     upd._check()
-    assert upd.install()[0] is False and upd.snapshot()["pclink_update_info"]["can_install"] is False
+    assert upd.install()[0] is False and upd.snapshot()["pcmole_update_info"]["can_install"] is False
     upd, _ = make(allow_install=False)
     upd._check()
     assert upd.install()[0] is False
@@ -102,14 +102,14 @@ def test_download_must_come_from_github_with_a_matching_checksum(tmp_path, monke
     monkeypatch.setattr(up, "_open", lambda url, accept, token=None: Resp())
     upd, _ = make()
     good = "sha256:" + hashlib.sha256(payload).hexdigest()
-    url = "https://github.com/o/r/releases/download/v0.4.0/PCLink.zip"
+    url = "https://github.com/o/r/releases/download/v0.4.0/pcmole.zip"
     upd._download({"browser_download_url": url, "digest": good}, str(tmp_path / "ok.zip"))
     assert (tmp_path / "ok.zip").read_bytes() == payload
     for asset in ({"browser_download_url": url, "digest": "sha256:" + "1" * 64},
                   {"browser_download_url": url},
-                  {"browser_download_url": "https://example.com/PCLink.zip", "digest": good},
-                  {"browser_download_url": "http://github.com/o/r/PCLink.zip", "digest": good},
-                  {"browser_download_url": "https://github.com.evil.example/PCLink.zip", "digest": good}):
+                  {"browser_download_url": "https://example.com/pcmole.zip", "digest": good},
+                  {"browser_download_url": "http://github.com/o/r/pcmole.zip", "digest": good},
+                  {"browser_download_url": "https://github.com.evil.example/pcmole.zip", "digest": good}):
         with pytest.raises(ValueError):
             upd._download(asset, str(tmp_path / "bad.zip"))
 
@@ -117,10 +117,10 @@ def test_download_must_come_from_github_with_a_matching_checksum(tmp_path, monke
 def test_archive_cannot_write_outside_the_staging_folder(tmp_path):
     good = tmp_path / "good.zip"
     with zipfile.ZipFile(good, "w") as zf:
-        zf.writestr("PCLink/pclink.exe", "x")
+        zf.writestr("pcmole/pcmole.exe", "x")
     up.safe_extract(str(good), str(tmp_path / "stage"))
-    assert (tmp_path / "stage" / "PCLink" / "pclink.exe").is_file()
-    for name in ("../escaped.txt", "PCLink/../../escaped.txt", "C:/escaped.txt", "/escaped.txt"):
+    assert (tmp_path / "stage" / "pcmole" / "pcmole.exe").is_file()
+    for name in ("../escaped.txt", "pcmole/../../escaped.txt", "C:/escaped.txt", "/escaped.txt"):
         bad = tmp_path / "bad.zip"
         with zipfile.ZipFile(bad, "w") as zf:
             zf.writestr(name, "x")
@@ -138,7 +138,7 @@ def test_failed_install_is_reported_and_cleaned_up(tmp_path, monkeypatch):
 
     monkeypatch.setattr(upd, "_download", no_network)
     upd._install()
-    info = upd.snapshot()["pclink_update_info"]
+    info = upd.snapshot()["pcmole_update_info"]
     assert info["status"] == "error" and "checksum" in info["error"]
     assert not os.path.exists(tmp_path / "update")
 
@@ -147,18 +147,18 @@ def test_config_and_entities():
     with pytest.raises(ConfigError):
         Config.from_dict({"updates": {"repository": "https://evil.example/x"}})
     cfg = Config.from_dict(yaml.safe_load("device: {name: TestPC}\nupdates: {auto_install: true}"))
-    assert cfg.updates.enabled and cfg.updates.auto_install and cfg.updates.repository == "cslehel/home-assistant-pc-link"
+    assert cfg.updates.enabled and cfg.updates.auto_install and cfg.updates.repository == "cslehel/home-assistant-pc-mole"
     factory = EntityFactory(cfg)
-    by_id = {e.object_id: e for e in factory.pc_entities({"pclink_update_info": {"can_install": True}})}
-    entity = by_id["pclink_update"]
+    by_id = {e.object_id: e for e in factory.pc_entities({"pcmole_update_info": {"can_install": True}})}
+    entity = by_id["pcmole_update"]
     assert entity.component == "update" and entity.spec["platform"] == "update"
-    assert entity.spec["command"] == "pclink_update_install" and "pclink_update_check" in by_id
+    assert entity.spec["command"] == "pcmole_update_install" and "pcmole_update_check" in by_id
     # the state of the update (a failed or refused install, the last check) is the entity's attributes
-    assert entity.spec["attributes"] == "pclink_update_info"
-    cannot = {e.object_id: e for e in factory.pc_entities({})}["pclink_update"]
+    assert entity.spec["attributes"] == "pcmole_update_info"
+    cannot = {e.object_id: e for e in factory.pc_entities({})}["pcmole_update"]
     assert cannot.spec["command"] is None and "command" not in cannot.catalog_entry()
     off = Config.from_dict(yaml.safe_load("device: {name: TestPC}\nupdates: {enabled: false}"))
-    assert "pclink_update" not in {e.object_id for e in EntityFactory(off).pc_entities({})}
+    assert "pcmole_update" not in {e.object_id for e in EntityFactory(off).pc_entities({})}
 
 
 def test_orchestrator_commands():
@@ -173,7 +173,7 @@ def test_orchestrator_commands():
             pass
 
         def snapshot(self):
-            return {"pclink_installed_version": "0.3.0", "pclink_latest_version": "0.4.0"}
+            return {"pcmole_installed_version": "0.3.0", "pcmole_latest_version": "0.4.0"}
 
         def check_now(self):
             self.calls.append("check")
@@ -187,13 +187,13 @@ def test_orchestrator_commands():
     orch = Orchestrator(cfg, store=Store(":memory:"), sessions=FakeSessions(), blocker=FakeBlocker(), api=FakeApi(),
                         clock=lambda: datetime(2026, 9, 28, 12), updater=fake)
     orch.tick()
-    assert orch.pc_payload([])["pclink_latest_version"] == "0.4.0"
-    assert orch.api_command({"action": "set", "entity": "pclink_update_check", "value": "PRESS"})["ok"] is True
-    assert orch.api_command({"action": "set", "entity": "pclink_update_install", "value": "PRESS"})["ok"] is False
-    assert orch.api_command({"action": "pclink_update_install"})["error"].startswith("no newer version")
+    assert orch.pc_payload([])["pcmole_latest_version"] == "0.4.0"
+    assert orch.api_command({"action": "set", "entity": "pcmole_update_check", "value": "PRESS"})["ok"] is True
+    assert orch.api_command({"action": "set", "entity": "pcmole_update_install", "value": "PRESS"})["ok"] is False
+    assert orch.api_command({"action": "pcmole_update_install"})["error"].startswith("no newer version")
     assert fake.calls == ["check", "install", "install"]
     orch.updater = None
-    assert orch.api_command({"action": "pclink_update_check"})["ok"] is False
+    assert orch.api_command({"action": "pcmole_update_check"})["ok"] is False
 
 
 # -- the download is tried again, going on where it stopped -----------------------------------------------------------
@@ -222,7 +222,7 @@ class _Flaky:
 
 
 def _asset(data):
-    return {"browser_download_url": "https://github.com/o/r/releases/download/v0.4.0/PCLink.zip", "size": len(data),
+    return {"browser_download_url": "https://github.com/o/r/releases/download/v0.4.0/pcmole.zip", "size": len(data),
             "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
 
 
@@ -354,11 +354,11 @@ def test_retry_shows_in_the_update_entity(tmp_path, monkeypatch):
     upd, _ = make()
     upd._status = "downloading"
     real_wait = upd._stop.wait
-    monkeypatch.setattr(upd._stop, "wait", lambda t=None: (seen.append(upd.snapshot()["pclink_update_info"]["retry"]),
+    monkeypatch.setattr(upd._stop, "wait", lambda t=None: (seen.append(upd.snapshot()["pcmole_update_info"]["retry"]),
                                                           real_wait(0))[1])
     upd._download(_asset(data), str(tmp_path / "d.zip"))
     assert seen and seen[0].startswith("the download stopped at 50%")
-    assert upd.snapshot()["pclink_update_info"]["retry"] is None
+    assert upd.snapshot()["pcmole_update_info"]["retry"] is None
 
 
 def test_worth_retrying_and_range_start():

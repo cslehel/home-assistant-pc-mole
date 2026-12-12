@@ -3,10 +3,10 @@ from datetime import date, datetime, timedelta
 
 import yaml
 
-from pclink.config import Config
-from pclink.models import SessionInfo
-from pclink.store import Store
-from pclink.timekeeper import TimeKeeper, bedtime_windows
+from pcmole.config import Config
+from pcmole.models import SessionInfo
+from pcmole.store import Store
+from pcmole.timekeeper import TimeKeeper, bedtime_windows
 
 
 def make_tk(users_yaml):
@@ -504,7 +504,7 @@ def test_blocked_user_is_unblocked_once_when_no_longer_managed():
 
 
 def test_focus_only_pauses_the_budget_while_an_agent_reports():
-    from pclink.models import AgentReport
+    from pcmole.models import AgentReport
     tk, store, cfg = make_tk(FOCUS)
     now = datetime(2026, 9, 29, 12, 0, 0)       # a Tuesday: no scheduled focus
     store.add_usage("kevin", now.date(), active=3600)
@@ -621,7 +621,7 @@ def test_read_only_policy_lookup_does_not_create_policies():
     assert tk.policy_for("kevin", create=False) is not None
     assert tk.policy_for("guest").daily_limits[0] == 30
     assert tk.policy_for("guest", create=False) is not None
-    from pclink.timekeeper import MAX_AUTO_POLICIES
+    from pcmole.timekeeper import MAX_AUTO_POLICIES
     for i in range(MAX_AUTO_POLICIES + 50):
         assert tk.policy_for(f"u{i}") is not None
     assert len(tk.all_policy_users()) == 1 + MAX_AUTO_POLICIES

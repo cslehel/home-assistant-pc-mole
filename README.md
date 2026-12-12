@@ -1,15 +1,15 @@
-# Home Assistant PC Link
+# Home Assistant PC Mole
 
 > [!WARNING]
-> **Experimental.** The Windows program (`pclink.exe`, `pclink-agent.exe`) and
+> **Experimental.** The Windows program (`pcmole.exe`, `pcmole-agent.exe`) and
 > the Home Assistant integration are early, experimental releases. Settings,
 > entities and behaviour can still change from one version to the next. Use
 > them at your own risk:
 >
 > - The service runs as SYSTEM. It logs users off, can shut the PC down and
 >   blocks logins by changing the logon hours of Windows accounts. Keep an
->   administrator account that PC Link does not manage, so that a fault cannot
->   lock you out. `pclink.exe unblock-all` (as administrator) or uninstalling
+>   administrator account that PC Mole does not manage, so that a fault cannot
+>   lock you out. `pcmole.exe unblock-all` (as administrator) or uninstalling
 >   gives every account its logins back.
 > - The executables are not code-signed, so SmartScreen or antivirus software
 >   may warn about them (see the [antivirus guide](docs/ANTIVIRUS.md)).
@@ -137,12 +137,12 @@ Check the law where the PC is first (GDPR in the EU). See
 [docs/WORKPLACE.md](docs/WORKPLACE.md).
 
 ### Home Assistant integration
-A **PC Link integration** for Home Assistant (HACS-installable, UI setup, the
+A **PC Mole integration** for Home Assistant (HACS-installable, UI setup, the
 PC is discovered on the LAN) that talks to the PC's **local REST/WebSocket
 API** directly: every entity, a full set of **actions**
-(`pclink.add_minutes`, `pclink.focus`, `pclink.set_limit`, `pclink.notify`,
+(`pcmole.add_minutes`, `pcmole.focus`, `pcmole.set_limit`, `pcmole.notify`,
 ...) with a device picker, native **device triggers** ("Kevin ran out of
-time", "left the seat", "is due for a break", ...) and `pclink_event` bus
+time", "left the seat", "is due for a break", ...) and `pcmole_event` bus
 events. With several PCs there is a virtual **"all PCs"** roll-up device and
 optional **shared budgets** across PCs (one limit for all of them, bonus
 minutes and bedtime extensions included). The service also has a
@@ -161,7 +161,7 @@ per child tells Home Assistant when the agent was killed or went silent, sent
 forged reports, or the PC's clock or time zone was changed, and a **service
 problem** sensor reports when the service itself is not working properly. A
 **Monitored account is an administrator** sensor says when a child's account
-is in the Administrators group, which would let it stop PC Link. The
+is in the Administrators group, which would let it stop PC Mole. The
 local API can be closed to the other users of the PC with a read-only token,
 kept apart from configuration changes with an admin token and served over
 HTTPS, and a code-signed copy only updates itself to a newer release signed by
@@ -173,8 +173,8 @@ the same publisher. See
 ## How it fits together
 
 ```
-Home Assistant                 PCLink service (LocalSystem, session 0)
-  PC Link integration ◄─ WS/REST ─►│  time accounting · rules · presence · login block
+Home Assistant                 pcmole service (LocalSystem, session 0)
+  PC Mole integration ◄─ WS/REST ─►│  time accounting · rules · presence · login block
   (entities, actions,              │  telemetry · hardware sensors · power
    triggers, events,               │  entity catalog · local API + setup page
    all-PCs roll-up)                │  shared budgets (other PCs' usage via HA)
@@ -210,15 +210,15 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and
 
 **Standalone version (recommended): no Python needed.**
 
-1. Download `PCLink-<version>-windows-x64.zip` from the
-   [Releases](https://github.com/cslehel/home-assistant-pc-link/releases) page.
+1. Download `pcmole-<version>-windows-x64.zip` from the
+   [Releases](https://github.com/cslehel/home-assistant-pc-mole/releases) page.
    Before extracting, right-click the zip, choose **Properties**, tick
    **Unblock** and click OK.
 2. Extract it and double-click **install.cmd**, then allow the administrator
-   prompt. The first run creates `C:\ProgramData\PCLink\config.yaml` and opens
+   prompt. The first run creates `C:\ProgramData\PC Mole\config.yaml` and opens
    it in Notepad.
 3. Enable the local API (see below) and enter your users, save, and double-click
-   **install.cmd** again. The program is copied to `C:\Program Files\PCLink`,
+   **install.cmd** again. The program is copied to `C:\Program Files\PC Mole`,
    the service is installed with tamper resistance (see
    [docs/SECURITY.md](docs/SECURITY.md)) and started.
 
@@ -230,48 +230,48 @@ built by hand, and the Home Assistant integration contains no executables.
 Upgrade by running the new version's **install.cmd**; settings and statistics
 are kept. Uninstall with **uninstall.cmd**, which gives every managed user their
 logon rights back. Commands such as
-`"C:\Program Files\PCLink\pclink.exe" check-config` are listed by
-`pclink.exe help`.
+`"C:\Program Files\PC Mole\pcmole.exe" check-config` are listed by
+`pcmole.exe help`.
 
 **Python install (alternative, for development):**
 
 ```powershell
 pip install -r requirements-windows.txt
-python -m pclink init-config
-python -m pclink setup-api                   # elevated: the API for Home Assistant (token + HTTPS)
-notepad %ProgramData%\PCLink\config.yaml     # set your users
-python -m pclink check-config
-python -m pclink run                          # try it in the foreground (Ctrl+C to stop)
-python -m pclink install                      # elevated prompt: install + tamper resistance
-python -m pclink start
+python -m pcmole init-config
+python -m pcmole setup-api                   # elevated: the API for Home Assistant (token + HTTPS)
+notepad "%ProgramData%\PC Mole\config.yaml"     # set your users
+python -m pcmole check-config
+python -m pcmole run                          # try it in the foreground (Ctrl+C to stop)
+python -m pcmole install                      # elevated prompt: install + tamper resistance
+python -m pcmole start
 ```
 
-Both variants use the same configuration and data in `C:\ProgramData\PCLink`,
+Both variants use the same configuration and data in `C:\ProgramData\PC Mole`,
 and the standalone installer can take over an existing Python-based service.
 See [docs/INSTALL.md](docs/INSTALL.md) for details.
 
 ## Connect it to Home Assistant
 
-Home Assistant reaches the PC through the **PC Link integration** and the
+Home Assistant reaches the PC through the **PC Mole integration** and the
 PC's local API. The standalone installer sets the API up (token, HTTPS, the
 firewall rule) and shows the token at the end. With a Python install:
 
 ```powershell
 # on the PC (elevated): API on, token and HTTPS written into config.yaml, service restarted
-python -m pclink setup-api
-New-NetFirewallRule -DisplayName "PC Link API" -Direction Inbound -Protocol TCP -LocalPort 47392 -Action Allow -Profile Private
+python -m pcmole setup-api
+New-NetFirewallRule -DisplayName "PC Mole API" -Direction Inbound -Protocol TCP -LocalPort 47392 -Action Allow -Profile Private
 ```
 
-In Home Assistant, install **PC Link** from the **Marketplace** (Settings →
+In Home Assistant, install **PC Mole** from the **Marketplace** (Settings →
 Marketplace; HACS is built into Home Assistant since 2026.11) or, on an older
-release, from **HACS**. Until PC Link is listed there, add this repository
+release, from **HACS**. Until PC Mole is listed there, add this repository
 first as a custom repository of the type *Integration*:
 
-[![Open your Home Assistant instance and open this repository.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=cslehel&repository=home-assistant-pc-link&category=integration)
+[![Open your Home Assistant instance and open this repository.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=cslehel&repository=home-assistant-pc-mole&category=integration)
 
-Or copy `custom_components/pclink/` into `config/custom_components/`. Restart,
+Or copy `custom_components/pcmole/` into `config/custom_components/`. Restart,
 then Settings → Devices & services: the PC is listed as *Discovered*; enter the
-token. A device with every entity appears, plus `pclink.*` actions and device
+token. A device with every entity appears, plus `pcmole.*` actions and device
 triggers. The integration needs Home Assistant 2024.3 or newer.
 
 See [docs/HOMEASSISTANT.md](docs/HOMEASSISTANT.md) for the setup, the entity
@@ -288,7 +288,7 @@ A fully commented example is in [`config.example.yaml`](config.example.yaml).
 The service hot-reloads the file when it changes. The essentials:
 
 ```yaml
-api:                           # for the Home Assistant integration (pclink setup-api writes it)
+api:                           # for the Home Assistant integration (pcmole setup-api writes it)
   enabled: true
   host: 0.0.0.0
   token: change-me

@@ -1,9 +1,9 @@
 from datetime import datetime
 
-from pclink.config import Config
-from pclink.models import SessionInfo
-from pclink.store import Store
-from pclink.timekeeper import TimeKeeper
+from pcmole.config import Config
+from pcmole.models import SessionInfo
+from pcmole.store import Store
+from pcmole.timekeeper import TimeKeeper
 
 
 def make_tk(users_yaml, block_method="logon_hours"):

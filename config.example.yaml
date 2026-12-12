@@ -1,15 +1,15 @@
 # ======================================================================
-# Home Assistant PC Link - configuration
+# Home Assistant PC Mole - configuration
 # ----------------------------------------------------------------------
-# Copy to  C:\ProgramData\PCLink\config.yaml  (or run: pclink.exe init-config)
-# Validate with:  pclink.exe check-config
-# (From a Python install use "python -m pclink" in place of "pclink.exe".)
+# Copy to  C:\ProgramData\PC Mole\config.yaml  (or run: pcmole.exe init-config)
+# Validate with:  pcmole.exe check-config
+# (From a Python install use "python -m pcmole" in place of "pcmole.exe".)
 # The service watches this file and applies most changes without a restart
 # (storage / logging / ports need one - the log tells you).
 # ======================================================================
 
-# Home Assistant reaches this PC through the PC Link integration, which talks
-# to the local API: enable `api` below (`pclink.exe api-token` prints a
+# Home Assistant reaches this PC through the PC Mole integration, which talks
+# to the local API: enable `api` below (`pcmole.exe api-token` prints a
 # ready-made block). See docs/HOMEASSISTANT.md.
 
 device:
@@ -90,7 +90,7 @@ time_limits:
   # end focus mode, extend bedtime, screenshots) after the PIN was entered in the
   # "Parent PIN" text entity (valid for pin_timeout_seconds) or passed as "pin"
   # in a JSON command (for that one command). Tightening never needs it. Always
-  # put the PIN in quotes. Use parent_pin_hash (pclink.exe pin-hash 1234) to
+  # put the PIN in quotes. Use parent_pin_hash (pcmole.exe pin-hash 1234) to
   # avoid a plain-text PIN in this file.
   # parent_pin: "1234"
   # parent_pin_hash: pbkdf2_sha256$200000$...$...
@@ -137,7 +137,7 @@ time_limits:
     max_per_day: 5
 
   # Profiles: sets of overrides to switch between from Home Assistant (the "profile"
-  # select of each user, or the pclink.set_profile action). A profile may set
+  # select of each user, or the pcmole.set_profile action). A profile may set
   # daily_limit_minutes, weekly_limit_minutes, allowed_hours, bedtime, wake_time and
   # rollover_max_minutes; what it does not name stays as in the user's block. A
   # user block can have its own `profiles:`; an entry of the same name replaces the
@@ -248,15 +248,15 @@ windows_update:
   check_interval_hours: 6
   allow_install: false           # also expose an "Install updates" button
 
-updates:                         # updating PC Link itself from its GitHub releases ("PC Link update" in Home Assistant)
+updates:                         # updating PC Mole itself from its GitHub releases ("PC Mole update" in Home Assistant)
   enabled: true                  # look for new releases
   check_interval_hours: 12
   allow_install: true            # Home Assistant may start the update (standalone build only)
   auto_install: false            # true: install new releases without being asked
   # include_prereleases: false
-  # repository: cslehel/home-assistant-pc-link   # its releases are trusted completely (they run as SYSTEM)
+  # repository: cslehel/home-assistant-pc-mole   # its releases are trusted completely (they run as SYSTEM)
   # github_token: ...            # only if the repository is private
-  # Code signature (docs/SECURITY.md): a signed copy of PC Link only installs updates signed by
+  # Code signature (docs/SECURITY.md): a signed copy of PC Mole only installs updates signed by
   # the same publisher. To tighten that:
   # require_signature: true      # never install an unsigned update
   # trusted_signers: ["0123...ABCD"]   # only these signing certificates (thumbprints)
@@ -268,7 +268,7 @@ screenshots:                     # parent-only screenshot on demand (camera enti
   notify_user: true              # the user sees "a parent took a screenshot"
   max_width: 1280
   format: jpeg                   # jpeg (needs Pillow) | png
-  save_to_disk: false            # also keep the last `keep` images in %ProgramData%\PCLink\screenshots
+  save_to_disk: false            # also keep the last `keep` images in %ProgramData%\PC Mole\screenshots
 
 api:                             # local REST/WebSocket API + setup page (docs/API.md); the HA integration uses it
   enabled: false                 # set true for the Home Assistant integration
@@ -279,8 +279,8 @@ api:                             # local REST/WebSocket API + setup page (docs/A
   #                                (without it every user logged in on the PC can read the API)
   # admin_token: a-third-one     # once set, only this token may read / write this file, reload it,
   #                                install an update or run a custom command
-  # tls_cert: C:\ProgramData\PCLink\api-cert.pem   # serve the API over HTTPS
-  # tls_key: C:\ProgramData\PCLink\api-key.pem     # (pclink.exe make-cert creates the pair)
+  # tls_cert: C:\ProgramData\PC Mole\api-cert.pem   # serve the API over HTTPS
+  # tls_key: C:\ProgramData\PC Mole\api-key.pem     # (pcmole.exe make-cert creates the pair)
   allow_config_edit: false       # true: the setup page may edit this file
   # allowed_hosts: [family-pc.lan]   # other names a browser may use for this PC (names only, no port)
   advertise: true               # announce the API on the LAN (mDNS) so Home Assistant discovers the PC

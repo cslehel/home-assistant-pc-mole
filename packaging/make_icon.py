@@ -1,7 +1,7 @@
-"""Write pclink.ico (a monitor showing a clock, on a green tile) with the standard library only.
+"""Write pcmole.ico (a monitor showing a clock, on a green tile) with the standard library only.
 
 Usage: python packaging/make_icon.py [output.ico]
-       python packaging/make_icon.py --brand custom_components/pclink/brand
+       python packaging/make_icon.py --brand custom_components/pcmole/brand
 
 The icon matches the tray icon's "OK" colour.  Each size is drawn with 4x4
 supersampling for smooth edges and stored as a 32-bit BGRA DIB, which every
@@ -123,7 +123,7 @@ def build_png(size: int) -> bytes:
 
 
 def write_brand(folder: str) -> None:
-    """icon / logo in the sizes Home Assistant expects (custom_components/pclink/brand)."""
+    """icon / logo in the sizes Home Assistant expects (custom_components/pcmole/brand)."""
     os.makedirs(folder, exist_ok=True)
     for size, names in ((256, ("icon.png", "logo.png")), (512, ("icon@2x.png", "logo@2x.png"))):
         data = build_png(size)
@@ -137,7 +137,7 @@ def main(argv: list[str]) -> int:
     if len(argv) > 2 and argv[1] == "--brand":
         write_brand(argv[2])
         return 0
-    target = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "pclink.ico")
+    target = argv[1] if len(argv) > 1 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "pcmole.ico")
     with open(target, "wb") as fh:
         fh.write(build_ico())
     print(f"wrote {target}")

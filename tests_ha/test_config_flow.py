@@ -5,8 +5,8 @@ from homeassistant import config_entries, data_entry_flow
 from homeassistant.core import HomeAssistant
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.pclink.api import PclinkConnectionError
-from custom_components.pclink.const import DOMAIN
+from custom_components.pcmole.api import PcmoleConnectionError
+from custom_components.pcmole.const import DOMAIN
 
 try:
     from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
@@ -37,7 +37,7 @@ async def test_user_flow_errors(hass: HomeAssistant, fake_client, entry_data) ->
 
     def failing_init(self, *args, **kwargs):
         orig_init(self, *args, **kwargs)
-        self.fail = PclinkConnectionError("nope")
+        self.fail = PcmoleConnectionError("nope")
 
     fake_client.__init__ = failing_init
     try:
@@ -74,7 +74,7 @@ async def test_duplicate_pc_is_rejected_and_address_updated(hass: HomeAssistant,
 async def test_zeroconf_flow(hass: HomeAssistant, fake_client) -> None:
     info = ZeroconfServiceInfo(
         ip_address=ip_address("192.168.1.50"), ip_addresses=[ip_address("192.168.1.50")], hostname="family-pc.local.",
-        name="TestPC._pclink._tcp.local.", port=47392, type="_pclink._tcp.local.",
+        name="TestPC._pcmole._tcp.local.", port=47392, type="_pcmole._tcp.local.",
         properties={"id": "testpc", "name": "TestPC", "version": "0.3.0", "path": "/api"},
     )
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=info)
@@ -95,7 +95,7 @@ async def test_zeroconf_flow(hass: HomeAssistant, fake_client) -> None:
 def _announcement(host: str = "192.168.1.50", pc_id: str = "testpc") -> ZeroconfServiceInfo:
     return ZeroconfServiceInfo(
         ip_address=ip_address(host), ip_addresses=[ip_address(host)], hostname="family-pc.local.",
-        name="TestPC._pclink._tcp.local.", port=47392, type="_pclink._tcp.local.",
+        name="TestPC._pcmole._tcp.local.", port=47392, type="_pcmole._tcp.local.",
         properties={"id": pc_id, "name": "TestPC", "version": "0.3.0", "path": "/api"},
     )
 

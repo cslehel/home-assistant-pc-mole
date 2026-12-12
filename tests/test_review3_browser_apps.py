@@ -4,10 +4,10 @@ import types
 
 import yaml
 
-from pclink.config import Config
-from pclink.models import Activity, AgentReport
-from pclink.rules import RuleEngine, focus_allows, rule_matches
-from pclink.store import Store
+from pcmole.config import Config
+from pcmole.models import Activity, AgentReport
+from pcmole.rules import RuleEngine, focus_allows, rule_matches
+from pcmole.store import Store
 
 from .test_ideas import NOW
 from .test_ideas import make as make_orch
@@ -19,7 +19,7 @@ CHROME_APP = "agimnkijcaahngcdmfeangaknmldooml"
 # -- agent: pure helpers -----------------------------------------------------------------------------
 
 def test_document_address_takes_web_addresses_only():
-    from pclink.agent.browser_url import document_address
+    from pcmole.agent.browser_url import document_address
 
     assert document_address(" https://www.youtube.com/watch?v=1 ") == "https://www.youtube.com/watch?v=1"
     assert document_address("http://192.168.1.11:9091/web/") == "http://192.168.1.11:9091/web/"
@@ -29,7 +29,7 @@ def test_document_address_takes_web_addresses_only():
 
 
 def test_pick_document_needs_one_page_or_the_title():
-    from pclink.agent.browser_url import pick_document
+    from pcmole.agent.browser_url import pick_document
 
     assert pick_document(["Anything"], "") == 0                      # one document is the page
     assert pick_document([], "x") is None
@@ -42,7 +42,7 @@ def test_pick_document_needs_one_page_or_the_title():
 
 
 def test_app_launch_arguments_and_identity():
-    from pclink.agent.browser_url import app_launch_args, app_window_identity
+    from pcmole.agent.browser_url import app_launch_args, app_window_identity
 
     args = ["C:\\chrome.exe", "--profile-directory=Default", "--app=https://www.youtube.com/feed", "--flag"]
     assert app_launch_args(args) == ("https://www.youtube.com/feed", None)
@@ -60,7 +60,7 @@ def test_app_launch_arguments_and_identity():
 
 
 def test_document_step_never_opens_the_page():
-    from pclink.agent.browser_url import document_step
+    from pcmole.agent.browser_url import document_step
 
     assert document_step(50030) == "document"
     assert document_step(50021) == "skip"                            # a tool bar holds no page
@@ -72,7 +72,7 @@ def test_document_step_never_opens_the_page():
 # -- agent: the cache and the reader with fakes ----------------------------------------------------
 
 def test_cache_remembers_app_windows_and_their_last_page():
-    from pclink.agent.browser_url import READ_APP, READ_NONE, READ_URL, AppWindow, UrlCache
+    from pcmole.agent.browser_url import READ_APP, READ_NONE, READ_URL, AppWindow, UrlCache
 
     c = UrlCache()
     app = AppWindow(app_id="Chrome._crx_x")
@@ -87,7 +87,7 @@ def test_cache_remembers_app_windows_and_their_last_page():
 
 
 def test_reader_reports_unknown_site_with_a_guess_only_for_block_lists(monkeypatch):
-    from pclink.agent import browser_url as b
+    from pcmole.agent import browser_url as b
 
     reader = b.BrowserUrlReader("title")
     reader._take((3, "YouTube", b.READ_APP, None, b.AppWindow(start_url="https://www.youtube.com/feed")))
@@ -134,8 +134,8 @@ def _uia(root, page=None):
 
 
 def test_app_window_is_read_from_its_document_only(monkeypatch):
-    from pclink.agent import browser_url as b
-    from pclink.agent import win_activity as w
+    from pcmole.agent import browser_url as b
+    from pcmole.agent import win_activity as w
 
     monkeypatch.setattr(w, "window_app_user_model_id", lambda hwnd: f"Chrome._crx_{CHROME_APP}")
     monkeypatch.setattr(w, "window_process_id", lambda hwnd: 0)
@@ -154,8 +154,8 @@ def test_app_window_is_read_from_its_document_only(monkeypatch):
 
 
 def test_chromium_page_is_woken_then_read_and_dialogs_are_no_web_apps(monkeypatch):
-    from pclink.agent import browser_url as b
-    from pclink.agent import win_activity as w
+    from pcmole.agent import browser_url as b
+    from pcmole.agent import win_activity as w
 
     monkeypatch.setattr(w, "window_app_user_model_id", lambda hwnd: None)
     monkeypatch.setattr(w, "window_process_id", lambda hwnd: 0)
@@ -182,7 +182,7 @@ def test_chromium_page_is_woken_then_read_and_dialogs_are_no_web_apps(monkeypatc
 
 
 def test_agent_report_carries_the_fields():
-    from pclink.agent.main import _REPORT_FIELDS
+    from pcmole.agent.main import _REPORT_FIELDS
 
     assert {"site_unknown", "app_id"} <= _REPORT_FIELDS
 
@@ -273,7 +273,7 @@ def _closes(agents):
 
 
 def test_service_closes_an_unknown_web_app_in_focus_once_it_stays_unknown():
-    from pclink.core import UNKNOWN_SITE_CONFIRM_SECONDS
+    from pcmole.core import UNKNOWN_SITE_CONFIRM_SECONDS
 
     orch, sessions, api, agents, mono = _focus_orch()
     attach(orch, sessions, 2, report(title="YouTube", site_unknown=True, app_id="Chrome._crx_x"))
@@ -297,7 +297,7 @@ def test_service_closes_an_unknown_web_app_in_focus_once_it_stays_unknown():
 
 
 def test_unknown_at_first_then_an_allowed_site_is_not_closed():
-    from pclink.core import UNKNOWN_SITE_CONFIRM_SECONDS
+    from pcmole.core import UNKNOWN_SITE_CONFIRM_SECONDS
 
     orch, sessions, api, agents, mono = _focus_orch()
     # kevin's focus allows khanacademy.org (and chrome.exe itself, which does not cover unknown sites)

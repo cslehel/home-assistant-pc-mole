@@ -1,6 +1,6 @@
-from pclink.config import ActivityConfig
-from pclink.models import AgentReport, ForegroundInfo, MediaInfo, SessionInfo
-from pclink.presence import best, evaluate, user_state
+from pcmole.config import ActivityConfig
+from pcmole.models import AgentReport, ForegroundInfo, MediaInfo, SessionInfo
+from pcmole.presence import best, evaluate, user_state
 
 
 def make(idle=0.0, locked=False, state="active", report=True, **rep):

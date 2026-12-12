@@ -3,11 +3,11 @@ import struct
 import sys
 import zlib
 
-from pclink.agent.capture import bgr_rows_to_rgb, encode_image, encode_png
-from pclink.agent.media import parse_media_title
-from pclink.agent.win_presence import (GUID_CONSOLE_DISPLAY_STATE, GUID_SESSION_DISPLAY_STATE, GUID_SESSION_USER_PRESENCE,
+from pcmole.agent.capture import bgr_rows_to_rgb, encode_image, encode_png
+from pcmole.agent.media import parse_media_title
+from pcmole.agent.win_presence import (GUID_CONSOLE_DISPLAY_STATE, GUID_SESSION_DISPLAY_STATE, GUID_SESSION_USER_PRESENCE,
                                        DisplayStateMonitor, PresenceSignals, gamepad_active)
-from pclink.models import AgentReport, ForegroundInfo, MediaInfo
+from pcmole.models import AgentReport, ForegroundInfo, MediaInfo
 
 
 def test_gamepad_activity_ignores_resting_pad():
@@ -18,7 +18,7 @@ def test_gamepad_activity_ignores_resting_pad():
 
 
 def test_joystick_needs_real_movement():
-    from pclink.agent.win_presence import JOY_AXIS_DEADZONE, joystick_moved
+    from pcmole.agent.win_presence import JOY_AXIS_DEADZONE, joystick_moved
 
     centre = (32767, 32767, 32767, 32767)
     assert not joystick_moved(centre, (32768, 32767, 32760, 32790))      # jitter across the old bucket boundary
@@ -28,7 +28,7 @@ def test_joystick_needs_real_movement():
 
 
 def test_fullscreen_means_exactly_the_monitor():
-    from pclink.agent.win_activity import rect_is_fullscreen
+    from pcmole.agent.win_activity import rect_is_fullscreen
 
     monitor = (0, 0, 1920, 1080)
     assert rect_is_fullscreen((0, 0, 1920, 1080), monitor)
@@ -39,9 +39,9 @@ def test_fullscreen_means_exactly_the_monitor():
 def test_close_helpers_refuse_the_wrong_target():
     import os
 
-    from pclink.agent.win_activity import _PROTECTED, close_process, modifiers_block_close
+    from pcmole.agent.win_activity import _PROTECTED, close_process, modifiers_block_close
 
-    assert {"pclink.exe", "pclink-agent.exe", "explorer.exe"} <= _PROTECTED
+    assert {"pcmole.exe", "pcmole-agent.exe", "explorer.exe"} <= _PROTECTED
     assert close_process(0, "") == 0
     assert close_process(0, "explorer.exe") == 0
     # a pid whose name does not match is never closed, and never replaced by "everything called <name>"
@@ -52,7 +52,7 @@ def test_close_helpers_refuse_the_wrong_target():
 
 
 def test_process_cache_follows_pid_reuse():
-    from pclink.agent.win_activity import Win32Activity
+    from pcmole.agent.win_activity import Win32Activity
 
     class FakeProc:
         def __init__(self, created, name):
@@ -89,7 +89,7 @@ def test_process_cache_follows_pid_reuse():
 
 
 def test_browser_address_bar_and_title_domain():
-    from pclink.agent.browser_url import BrowserUrlReader, is_address_bar, looks_like_address
+    from pcmole.agent.browser_url import BrowserUrlReader, is_address_bar, looks_like_address
 
     assert is_address_bar("", "OmniboxViewViews", "")                     # Chromium family
     assert is_address_bar("urlbar-input", "", "")                         # Firefox
@@ -105,14 +105,14 @@ def test_browser_address_bar_and_title_domain():
 
 
 def test_gsmtc_status_and_backoff():
-    from pclink.agent.media import GSMTC_STATUS, gsmtc_backoff
+    from pcmole.agent.media import GSMTC_STATUS, gsmtc_backoff
 
     assert GSMTC_STATUS[4] == "playing" and GSMTC_STATUS[5] == "paused" and GSMTC_STATUS[2] != "playing"
     assert gsmtc_backoff(1) == 30 and gsmtc_backoff(2) == 60 and gsmtc_backoff(50) == 600
 
 
 def test_tray_reports_whether_it_can_notify():
-    from pclink.agent.tray import TrayIcon
+    from pcmole.agent.tray import TrayIcon
 
     tray = TrayIcon()
     assert tray.notify("t", "m") is False                                 # no window / icon: caller must fall back
@@ -121,7 +121,7 @@ def test_tray_reports_whether_it_can_notify():
 
 
 def test_lhm_storage_sensors_stay_between_refreshes():
-    from pclink.hwsensors import LhmLibBackend
+    from pcmole.hwsensors import LhmLibBackend
 
     class Sensor:
         def __init__(self, name, value):
@@ -186,7 +186,7 @@ def test_media_controls_that_never_answer_do_not_hang_the_poll(monkeypatch):
     import asyncio
     import time
 
-    from pclink.agent import media as media_mod
+    from pcmole.agent import media as media_mod
 
     monkeypatch.setattr(media_mod, "GSMTC_TIMEOUT_SECONDS", 0.2)
     started = []

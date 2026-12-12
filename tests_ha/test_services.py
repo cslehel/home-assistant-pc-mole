@@ -1,4 +1,4 @@
-"""pclink.* actions."""
+"""pcmole.* actions."""
 from __future__ import annotations
 
 import pytest
@@ -8,7 +8,7 @@ from homeassistant.exceptions import HomeAssistantError, ServiceValidationError,
 from homeassistant.helpers import device_registry as dr
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.pclink.const import DOMAIN
+from custom_components.pcmole.const import DOMAIN
 
 
 async def setup_entry(hass: HomeAssistant, entry_data) -> MockConfigEntry:

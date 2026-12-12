@@ -20,13 +20,13 @@ import urllib.request
 
 import pytest
 
-import pclink.api as api_mod
-import pclink.ipc as ipc
-from pclink import codesign, hardening
-from pclink import updater as up
-from pclink.api import ADMIN, NONE, READ, THROTTLED, WRITE, ApiServer, AuthThrottle, _unmask, _WsProtocolError, _WsReader
-from pclink.config import ApiConfig, UpdatesConfig
-from pclink.webui import SETUP_PAGE
+import pcmole.api as api_mod
+import pcmole.ipc as ipc
+from pcmole import codesign, hardening
+from pcmole import updater as up
+from pcmole.api import ADMIN, NONE, READ, THROTTLED, WRITE, ApiServer, AuthThrottle, _unmask, _WsProtocolError, _WsReader
+from pcmole.config import ApiConfig, UpdatesConfig
+from pcmole.webui import SETUP_PAGE
 
 from .test_api import FakeBackend, WsClient, call
 
@@ -155,7 +155,7 @@ def test_page_is_served_to_a_remote_browser_but_the_api_is_not(monkeypatch):
     try:
         monkeypatch.setattr(api_mod._Handler, "_from_this_pc", lambda self: False)   # as if from the LAN
         status, page = call(srv, "GET", "/")
-        assert status == 200 and "PC Link" in page
+        assert status == 200 and "PC Mole" in page
         assert call(srv, "GET", "/api/health")[0] == 401
         assert call(srv, "GET", "/api/health", token="s3cret")[0] == 200
     finally:
@@ -191,9 +191,9 @@ def test_token_levels():
     assert ApiServer(ApiConfig(), FakeBackend()).token_level("anything") == NONE
 
 
-ADMIN_COMMANDS = [{"action": "pclink_update_install"}, {"action": "run", "name": "backup"}, {"action": "reload"},
+ADMIN_COMMANDS = [{"action": "pcmole_update_install"}, {"action": "run", "name": "backup"}, {"action": "reload"},
                   {"action": "RELOAD"}, {"action": "set", "entity": "cmd_backup", "value": "PRESS"},
-                  {"action": "set", "entity": "pclink_update_install", "value": "PRESS"},
+                  {"action": "set", "entity": "pcmole_update_install", "value": "PRESS"},
                   {"action": "set", "entity": "reload_config", "value": "PRESS"}]
 
 
@@ -302,7 +302,7 @@ def test_wrong_tokens_in_websocket_messages_count():
 
 @pytest.fixture()
 def certificate(tmp_path):
-    from pclink.__main__ import make_cert
+    from pcmole.__main__ import make_cert
 
     try:
         return make_cert(str(tmp_path), ["localhost", "127.0.0.1"], days=30)
@@ -357,7 +357,7 @@ def test_https_with_a_pinned_fingerprint(certificate):
 
 
 def test_mdns_announces_https_and_the_fingerprint(certificate):
-    from pclink.discovery import MdnsAdvertiser
+    from pcmole.discovery import MdnsAdvertiser
 
     cert_path, key_path, fingerprint = certificate
     plain = MdnsAdvertiser(ApiConfig(enabled=True, host="0.0.0.0", token="t"), "pc1", "PC 1").properties()
@@ -368,7 +368,7 @@ def test_mdns_announces_https_and_the_fingerprint(certificate):
 
 
 def test_make_cert_and_api_info_commands(tmp_path, capsys, certificate):
-    from pclink.__main__ import main
+    from pcmole.__main__ import main
 
     assert main(["make-cert", "--dir", str(tmp_path)]) == 1        # the fixture made one already: not replaced
     assert certificate[2] in capsys.readouterr().out
@@ -389,7 +389,7 @@ def test_make_cert_and_api_info_commands(tmp_path, capsys, certificate):
 
 
 def test_rsa_key_encoding():
-    from pclink.__main__ import rsa_private_key_der
+    from pcmole.__main__ import rsa_private_key_der
 
     der = rsa_private_key_der([b"\x00\xc3\x01", b"\x01\x00\x01"] + [b"\x7f"] * 6)
     # SEQUENCE { INTEGER 0, INTEGER 0x00c301 (sign byte kept once), INTEGER 65537, six small ones }
@@ -398,8 +398,8 @@ def test_rsa_key_encoding():
 
 
 def test_pin_hash_command_prints_the_salted_form(capsys):
-    from pclink import pin
-    from pclink.__main__ import main
+    from pcmole import pin
+    from pcmole.__main__ import main
 
     assert main(["pin-hash", "0420"]) == 0
     out = capsys.readouterr().out.strip()
@@ -752,7 +752,7 @@ def test_an_oversized_message_gets_an_explicit_error_and_the_connection_stays(mo
     reports, notices = [], []
     server, port = agent_server(on_report=lambda sid, r: reports.append(r), on_message=lambda sid, m: notices.append(m))
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock, caplog.at_level(logging.WARNING, "pclink.ipc"):
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock, caplog.at_level(logging.WARNING, "pcmole.ipc"):
             reader = ipc._LineReader(sock)
             assert agent_hello(sock, reader, 4, user="kevin")["type"] == "hello_ok"
             shot = json.dumps({"type": "screenshot", "id": "abc", "data": "A" * 100_000}).encode()
@@ -871,7 +871,7 @@ def test_agent_client_gives_up_only_on_a_rejection():
 
 
 def test_screenshot_budget_of_the_agent_matches_the_line_limit():
-    assert ipc.MAX_LINE_LARGE == 8 * 1024 * 1024       # bytes of one JSON line; pclink/agent/capture.py sizes images to fit
+    assert ipc.MAX_LINE_LARGE == 8 * 1024 * 1024       # bytes of one JSON line; pcmole/agent/capture.py sizes images to fit
 
 
 # -- finding 1 / 13: the signature check fails closed ------------------------------------------------------
@@ -909,8 +909,8 @@ def test_what_cannot_be_read_is_a_refusal():
     assert not judge(signed_package(installed=Sig()), require=True)[0]
     # one file that could not be checked, even with nothing demanded
     half = unsigned_package()
-    half.files["pclink-agent.exe"] = Sig()
-    assert not judge(half)[0] and "pclink-agent.exe could not be checked" in judge(half)[1]
+    half.files["pcmole-agent.exe"] = Sig()
+    assert not judge(half)[0] and "pcmole-agent.exe could not be checked" in judge(half)[1]
     # an unreadable catalog is a catalog that does not match
     garbage = unsigned_package()
     garbage.files[codesign.CATALOG] = UNSIGNED
@@ -978,16 +978,16 @@ def test_updater_uses_the_recorded_signer_not_what_can_be_read_at_the_moment(tmp
 
 @pytest.mark.skipif(not WINDOWS, reason="reads Authenticode signatures with Windows' own tools")
 def test_a_catalog_that_is_no_catalog_does_not_switch_the_check_off(tmp_path):
-    """The fail-open of the review: junk as pclink.cat made the whole reading fail, and that counted as "unsigned"."""
+    """The fail-open of the review: junk as pcmole.cat made the whole reading fail, and that counted as "unsigned"."""
     notepad = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "notepad.exe")
     if not os.path.isfile(notepad):
         pytest.skip("no notepad.exe to read a signature from")
-    folder = tmp_path / "PCLink"
+    folder = tmp_path / "PC Mole"
     folder.mkdir()
-    (folder / "pclink.exe").write_bytes(b"MZ" + os.urandom(2000))
-    (folder / "pclink-agent.exe").write_bytes(b"MZ" + os.urandom(2000))
+    (folder / "pcmole.exe").write_bytes(b"MZ" + os.urandom(2000))
+    (folder / "pcmole-agent.exe").write_bytes(b"MZ" + os.urandom(2000))
     (folder / "install.ps1").write_text("Write-Host 'hello'\n", encoding="utf-8")
-    (folder / "pclink.cat").write_text("not a catalog at all", encoding="utf-8")
+    (folder / "pcmole.cat").write_text("not a catalog at all", encoding="utf-8")
     found = codesign.read_package(str(folder), notepad)
     assert found.installed.valid and found.installed.root and found.installed.issuer     # read on its own, with its chain
     assert found.error is None and set(found.files) == set(codesign.SIGNED)               # the other results survive
@@ -1018,8 +1018,8 @@ def test_package_version_must_be_the_announced_one_and_newer(tmp_path):
 
 def release(tag="v0.4.0"):
     return {"tag_name": tag, "html_url": f"https://github.com/o/r/releases/tag/{tag}", "body": "Notes",
-            "assets": [{"name": f"PCLink-{tag.lstrip('v')}-windows-x64.zip", "digest": "sha256:" + "0" * 64,
-                        "browser_download_url": f"https://github.com/o/r/releases/download/{tag}/PCLink.zip"}]}
+            "assets": [{"name": f"pcmole-{tag.lstrip('v')}-windows-x64.zip", "digest": "sha256:" + "0" * 64,
+                        "browser_download_url": f"https://github.com/o/r/releases/download/{tag}/pcmole.zip"}]}
 
 
 def updater_with_package(tmp_path, monkeypatch, version_in_package, installed="0.3.0", **kwargs):
@@ -1028,10 +1028,10 @@ def updater_with_package(tmp_path, monkeypatch, version_in_package, installed="0
     def fake_download(asset, target):
         import zipfile
         with zipfile.ZipFile(target, "w") as zf:
-            for name in ("install.ps1", "pclink.exe", "pclink-agent.exe"):
-                zf.writestr(f"PCLink/{name}", "x")
+            for name in ("install.ps1", "pcmole.exe", "pcmole-agent.exe"):
+                zf.writestr(f"pcmole/{name}", "x")
             if version_in_package is not None:
-                zf.writestr("PCLink/VERSION", version_in_package + "\n")
+                zf.writestr("pcmole/VERSION", version_in_package + "\n")
 
     upd = up.SelfUpdate(UpdatesConfig(**kwargs), str(tmp_path / "update"), installed=installed, can_install=True,
                         fetch=lambda url: release(), signatures=lambda folder: unsigned_package())
@@ -1046,7 +1046,7 @@ def updater_with_package(tmp_path, monkeypatch, version_in_package, installed="0
 def test_a_package_that_is_not_the_announced_version_is_not_installed(tmp_path, monkeypatch, in_package, why):
     upd, ran = updater_with_package(tmp_path, monkeypatch, in_package)
     upd._install()
-    info = upd.snapshot()["pclink_update_info"]
+    info = upd.snapshot()["pcmole_update_info"]
     assert info["status"] == "error" and why in info["error"] and not ran
 
 
@@ -1058,7 +1058,7 @@ def test_installer_result_is_read_and_a_failed_update_is_reported(tmp_path):
     upd = up.SelfUpdate(UpdatesConfig(auto_install=True), str(tmp_path / "update"), installed="0.3.0", can_install=True,
                         fetch=lambda url: release())
     upd._adopt_install_result()
-    info = upd.snapshot()["pclink_update_info"]
+    info = upd.snapshot()["pcmole_update_info"]
     assert info["status"] == "error" and "stopped again" in info["error"] and "put back" in info["error"]
     assert info["last_install"] == {"ok": False, "version": "0.4.0", "error": "the service stopped again right after starting",
                                     "rolled_back": True, "finished": "2023-11-14T22:13:20+00:00"}
@@ -1068,7 +1068,7 @@ def test_installer_result_is_read_and_a_failed_update_is_reported(tmp_path):
         result.write_text(json.dumps(text), encoding="utf-8")
         calm = up.SelfUpdate(UpdatesConfig(), str(tmp_path / "update"), installed="0.3.0", can_install=True)
         calm._adopt_install_result()
-        assert calm.snapshot()["pclink_update_info"]["status"] == "idle"
+        assert calm.snapshot()["pcmole_update_info"]["status"] == "idle"
     for junk in ("not json", "[1]", "{}"):
         result.write_text(junk, encoding="utf-8")
         assert up.read_install_result(str(result)) is None
@@ -1077,13 +1077,13 @@ def test_installer_result_is_read_and_a_failed_update_is_reported(tmp_path):
 def test_installing_does_not_last_for_ever(tmp_path, monkeypatch):
     upd, ran = updater_with_package(tmp_path, monkeypatch, "0.4.0")
     upd._install()
-    assert upd.snapshot()["pclink_update_info"]["status"] == "installing" and len(ran) == 1
+    assert upd.snapshot()["pcmole_update_info"]["status"] == "installing" and len(ran) == 1
     assert upd._watch_install() is True                         # still waiting, nothing reported
     # the installer reports a failure while this service is still the one running
     (tmp_path / up.RESULT_FILE).write_text(json.dumps({"ok": False, "version": "0.4.0", "error": "copying failed",
                                                        "rolled_back": True, "ts": time.time()}), encoding="utf-8")
     assert upd._watch_install() is False
-    info = upd.snapshot()["pclink_update_info"]
+    info = upd.snapshot()["pcmole_update_info"]
     assert info["status"] == "error" and "copying failed" in info["error"] and info["last_install"]["rolled_back"]
     assert upd._failed_version == "0.4.0"
     # no report at all: after the time limit it is an error too, and an old report does not count
@@ -1094,10 +1094,10 @@ def test_installing_does_not_last_for_ever(tmp_path, monkeypatch):
     assert upd._watch_install() is True
     upd._installing_since = time.time() - up.INSTALL_TIMEOUT - 1
     assert upd._watch_install() is False
-    info = upd.snapshot()["pclink_update_info"]
+    info = upd.snapshot()["pcmole_update_info"]
     assert info["status"] == "error" and "did not finish" in info["error"]
     upd._check()                                                # the next check clears it and updates stay possible
-    assert upd.snapshot()["pclink_update_info"]["status"] == "idle"
+    assert upd.snapshot()["pcmole_update_info"]["status"] == "idle"
 
 
 def test_release_notes_and_download_progress_are_in_the_status(tmp_path, monkeypatch):
@@ -1106,8 +1106,8 @@ def test_release_notes_and_download_progress_are_in_the_status(tmp_path, monkeyp
                         fetch=lambda url: dict(release(), body=body))
     upd._check()
     snap = upd.snapshot()
-    assert snap["pclink_update_release_notes"].startswith("## Fixed\n\n- one thing") and len(snap["pclink_update_release_notes"]) == up.NOTES_CHARS
-    assert snap["pclink_update_percentage"] is None
+    assert snap["pcmole_update_release_notes"].startswith("## Fixed\n\n- one thing") and len(snap["pcmole_update_release_notes"]) == up.NOTES_CHARS
+    assert snap["pcmole_update_percentage"] is None
 
     class Response(io.BytesIO):
         def __enter__(self):
@@ -1122,12 +1122,12 @@ def test_release_notes_and_download_progress_are_in_the_status(tmp_path, monkeyp
 
     def read_and_look(self, n=-1):
         upd._status = "downloading"
-        seen.append(upd.snapshot()["pclink_update_percentage"])
+        seen.append(upd.snapshot()["pcmole_update_percentage"])
         return original(self, n)
 
     monkeypatch.setattr(Response, "read1", read_and_look)
     monkeypatch.setattr(up, "_open", lambda url, accept, token=None: Response(data))
-    asset = {"browser_download_url": "https://github.com/o/r/releases/download/v0.4.0/PCLink.zip", "size": len(data),
+    asset = {"browser_download_url": "https://github.com/o/r/releases/download/v0.4.0/pcmole.zip", "size": len(data),
              "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
     upd._download(asset, str(tmp_path / "download.zip"))
     assert seen[0] == 0 and seen == sorted(seen) and seen[-1] == 100
@@ -1164,7 +1164,7 @@ def test_listeners_can_be_started_again_after_a_failed_start():
 def test_agent_name_is_cleaned_for_the_log(caplog):
     server, port = agent_server()
     try:
-        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock, caplog.at_level(logging.INFO, "pclink.ipc"):
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as sock, caplog.at_level(logging.INFO, "pcmole.ipc"):
             name = "kev\\nin\\u001b[31m" + "x" * 500
             assert agent_hello(sock, ipc._LineReader(sock), 4, user=json.loads('"' + name + '"'))["type"] == "hello_ok"
             deadline = time.time() + 5       # the line is written just after the answer is sent
@@ -1187,7 +1187,7 @@ def test_install_script_swaps_and_rolls_back():
     assert "Putting the previous version back" in script and "Write-Result $true" in script
     assert "ResultFile" in script and "install-result.json" in script
     # nothing is stopped before the new copy is in place and its configuration check has passed
-    assert script.index("check-config") < script.index("\n    Stop-PCLink")
+    assert script.index("check-config") < script.index("\n    Stop-Pcmole")
     assert "Test-ReparsePoint $dataDir" in script        # finding 3: a junction as data folder stops the installer
 
 
@@ -1198,8 +1198,8 @@ def test_powershell_scripts_parse(script):
     path = os.path.join(ROOT, *script)
     powershell = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
     done = subprocess.run([powershell, "-NoProfile", "-NonInteractive", "-Command",
-                           "[void][scriptblock]::Create((Get-Content -Raw -LiteralPath $env:PCLINK_TEST_SCRIPT))"],
-                          env=dict(os.environ, PCLINK_TEST_SCRIPT=path), capture_output=True, timeout=120)
+                           "[void][scriptblock]::Create((Get-Content -Raw -LiteralPath $env:PCMOLE_TEST_SCRIPT))"],
+                          env=dict(os.environ, PCMOLE_TEST_SCRIPT=path), capture_output=True, timeout=120)
     assert done.returncode == 0, done.stderr.decode("utf-8", "replace")
 
 
@@ -1207,7 +1207,7 @@ def test_powershell_scripts_parse(script):
 
 def test_a_link_as_data_folder_is_refused(tmp_path, monkeypatch):
     monkeypatch.setattr(hardening.sys, "platform", "win32")
-    folder = tmp_path / "PCLink"
+    folder = tmp_path / "PC Mole"
     folder.mkdir()
     assert hardening.data_dir_problem(str(folder)) == ""
     monkeypatch.setattr(hardening, "_is_reparse_point", lambda path: path == str(folder))
@@ -1220,8 +1220,8 @@ def test_a_link_as_data_folder_is_refused(tmp_path, monkeypatch):
     with pytest.raises(hardening.DataDirError, match="could not be restricted"):
         hardening.ensure_data_dir(str(folder))
     monkeypatch.setattr(hardening, "secure_data_dir", lambda path: True)
-    hardening.ensure_data_dir(str(tmp_path / "new" / "PCLink"))
-    assert (tmp_path / "new" / "PCLink").is_dir()
+    hardening.ensure_data_dir(str(tmp_path / "new" / "PC Mole"))
+    assert (tmp_path / "new" / "PC Mole").is_dir()
     blocker = tmp_path / "file"
     blocker.write_text("x")
     assert "a file" in hardening.data_dir_problem(str(blocker))
@@ -1229,7 +1229,7 @@ def test_a_link_as_data_folder_is_refused(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not WINDOWS, reason="junctions are a Windows thing")
 def test_a_real_junction_is_recognised(tmp_path):
-    target, link = tmp_path / "elsewhere", tmp_path / "PCLink"
+    target, link = tmp_path / "elsewhere", tmp_path / "PC Mole"
     target.mkdir()
     done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True)
     if done.returncode != 0:
@@ -1245,9 +1245,9 @@ def test_a_real_junction_is_recognised(tmp_path):
 
 
 def test_init_config_writes_nothing_into_a_folder_that_could_not_be_secured(tmp_path, monkeypatch, capsys):
-    import pclink.__main__ as cli
+    import pcmole.__main__ as cli
 
-    folder = tmp_path / "PCLink"
+    folder = tmp_path / "PC Mole"
     monkeypatch.setattr(cli, "data_dir", lambda: str(folder))
 
     def refuse(path):
@@ -1263,7 +1263,7 @@ def test_init_config_writes_nothing_into_a_folder_that_could_not_be_secured(tmp_
 def test_a_refused_event_log_message_does_not_stop_the_service(caplog):
     """Right after the service was registered, Windows refused its "started" message once
     (seen on a CI runner): the service crashed and the installer gave up on it."""
-    from pclink.service import event_log
+    from pcmole.service import event_log
 
     calls = []
 
@@ -1271,14 +1271,14 @@ def test_a_refused_event_log_message_does_not_stop_the_service(caplog):
         calls.append(args)
         raise OSError(5, "RegisterEventSource/ReportEvent", "Access is denied.")
 
-    with caplog.at_level(logging.WARNING, "pclink.service"):
-        event_log(refuse, 1, 2, ("PCLink", ""))
-    assert calls == [(1, 2, ("PCLink", ""))] and "could not write to the Windows event log" in caplog.text
+    with caplog.at_level(logging.WARNING, "pcmole.service"):
+        event_log(refuse, 1, 2, ("pcmole", ""))
+    assert calls == [(1, 2, ("pcmole", ""))] and "could not write to the Windows event log" in caplog.text
 
 
 @pytest.mark.skipif(not WINDOWS, reason="the service wrapper needs pywin32")
 def test_harden_reports_what_really_happened(monkeypatch, capsys):
-    service = pytest.importorskip("pclink.service")
+    service = pytest.importorskip("pcmole.service")
     monkeypatch.setattr(hardening, "set_recovery", lambda name: True)
     monkeypatch.setattr(hardening, "harden_acl", lambda name: False)        # e.g. not an administrator prompt
     monkeypatch.setattr(hardening, "ensure_data_dir", lambda path: None)
@@ -1311,8 +1311,8 @@ def test_harden_reports_what_really_happened(monkeypatch, capsys):
 def test_apply_all_returns_what_worked(monkeypatch):
     monkeypatch.setattr(hardening, "set_recovery", lambda name: True)
     monkeypatch.setattr(hardening, "harden_acl", lambda name: False)
-    assert hardening.apply_all("PCLink") == {"auto-restart": True, "service permissions": False}
-    assert hardening.apply_all("PCLink", harden=False) == {"auto-restart": True}
+    assert hardening.apply_all("pcmole") == {"auto-restart": True, "service permissions": False}
+    assert hardening.apply_all("pcmole", harden=False) == {"auto-restart": True}
 
 
 GOOD_CONFIG = "device: {name: Den PC}\ntime_limits:\n  users:\n    - {name: kevin, daily_limit_minutes: 60}\n"
@@ -1404,9 +1404,9 @@ def test_lock_file_is_for_the_build_interpreter_and_covers_the_requirements():
 def test_new_configuration_is_tied_to_the_time_zone_of_the_pc(tmp_path, monkeypatch, capsys):
     import yaml
 
-    import pclink.__main__ as cli
-    import pclink.util as util
-    from pclink.config import Config
+    import pcmole.__main__ as cli
+    import pcmole.util as util
+    from pcmole.config import Config
 
     example = read("config.example.yaml")
     with_zone = cli.with_time_zone(example, "Europe/Budapest")

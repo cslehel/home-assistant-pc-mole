@@ -1,16 +1,16 @@
 <#
 .SYNOPSIS
-  Uninstall Home Assistant PC Link (standalone build).
+  Uninstall Home Assistant PC Mole (standalone build).
 
 .DESCRIPTION
   Stops and removes the service (which first restores the logon rights of every
   managed user, so nobody stays locked out), removes the firewall rule and the
-  program folder.  Configuration and statistics in C:\ProgramData\PCLink are
+  program folder.  Configuration and statistics in C:\ProgramData\PC Mole are
   kept unless -Purge is given.
 #>
 [CmdletBinding()]
 param(
-    [string]$InstallDir = (Join-Path $env:ProgramFiles "PCLink"),
+    [string]$InstallDir = (Join-Path $env:ProgramFiles "PC Mole"),
     [switch]$Purge,
     [switch]$NoPause
 )
@@ -34,21 +34,21 @@ if (-not (Test-Admin)) {
     exit 0
 }
 
-Write-Host "== Home Assistant PC Link uninstaller ==" -ForegroundColor Cyan
-$exe = Join-Path $InstallDir "pclink.exe"
-$svcInfo = Get-CimInstance Win32_Service -Filter "Name='PCLink'" -ErrorAction SilentlyContinue
+Write-Host "== Home Assistant PC Mole uninstaller ==" -ForegroundColor Cyan
+$exe = Join-Path $InstallDir "pcmole.exe"
+$svcInfo = Get-CimInstance Win32_Service -Filter "Name='pcmole'" -ErrorAction SilentlyContinue
 if ($svcInfo) {
     if (Test-Path $exe) {
         # 'remove' stops the service, restores logon rights, restores the default ACL and deletes it.
         & $exe remove | Out-Host
     } else {
-        sc.exe stop PCLink | Out-Null
-        sc.exe delete PCLink | Out-Null
+        sc.exe stop pcmole | Out-Null
+        sc.exe delete pcmole | Out-Null
     }
     if ($svcInfo.ProcessId -gt 0) { Wait-Process -Id $svcInfo.ProcessId -Timeout 30 -ErrorAction SilentlyContinue }
 }
-Get-Process -Name "pclink-agent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-Get-NetFirewallRule -DisplayName "PC Link API" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+Get-Process -Name "pcmole-agent" -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+Get-NetFirewallRule -DisplayName "PC Mole API" -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 
 if (Test-Path $InstallDir) {
     Remove-Item $InstallDir -Recurse -Force
@@ -58,7 +58,7 @@ if (Test-Path $InstallDir) {
 foreach ($leftover in @("$InstallDir.new", "$InstallDir.old", "$InstallDir.failed")) {
     if (Test-Path -LiteralPath $leftover) { Remove-Item -LiteralPath $leftover -Recurse -Force -ErrorAction SilentlyContinue }
 }
-$data = Join-Path $env:ProgramData "PCLink"
+$data = Join-Path $env:ProgramData "PC Mole"
 if ($Purge) {
     $item = Get-Item -LiteralPath $data -Force -ErrorAction SilentlyContinue
     if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -69,5 +69,5 @@ if ($Purge) {
 } else {
     Write-Host "Kept the configuration and statistics in $data (run with -Purge to delete them)."
 }
-Write-Host "Home Assistant PC Link was uninstalled." -ForegroundColor Green
+Write-Host "Home Assistant PC Mole was uninstalled." -ForegroundColor Green
 Finish 0

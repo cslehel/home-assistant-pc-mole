@@ -56,25 +56,25 @@ that are still open.
 - [x] Hot config reload; a small local setup web page — the service watches
       `config.yaml` (plus a `Reload configuration` button and the `reload`
       action); the page is served by the API at `http://127.0.0.1:47392/`.
-- [x] Multi-PC roll-up dashboard — a virtual "PC Link (all PCs)" device
+- [x] Multi-PC roll-up dashboard — a virtual "PC Mole (all PCs)" device
       with per-user totals across PCs, plus `time_limits.shared_budget` to
       make one budget span all PCs.
 - [x] Native Home Assistant integration —
-      `custom_components/pclink`: HACS install, UI config flow with mDNS
+      `custom_components/pcmole`: HACS install, UI config flow with mDNS
       discovery, entities from the PC's catalog (`GET /api/entities`),
-      `pclink.*` actions, device triggers, `pclink_event`; tested against the
+      `pcmole.*` actions, device triggers, `pcmole_event`; tested against the
       newest and the oldest supported Home Assistant release.
 
 ## Added after the first release
 - [x] Block applications and websites from Home Assistant — per-user block
       list (`block app or website` / `unblock app or website` text entities,
-      `pclink.block_item` / `pclink.unblock_item`; `core.py`).
+      `pcmole.block_item` / `pcmole.unblock_item`; `core.py`).
 - [x] Usage report — applications, games and websites in the last N hours
       (`activity.report_hours`; hourly detail in `store.py`; sensor, action and
       `GET /api/users/<user>/report`).
 - [x] Idle and away time — `idle time today` / `away time today` sensors and
       presence minutes in the usage report.
-- [x] Update PC Link from Home Assistant, manually or automatically —
+- [x] Update PC Mole from Home Assistant, manually or automatically —
       `updates:` (`updater.py`; `update` entity).
 - [x] Wake-on-LAN button in the integration, usable while the PC is off.
 - [x] Now playing from Windows' media controls in the standalone build
@@ -84,7 +84,7 @@ that are still open.
       `time_limits.time_zone` (`util.make_clock`; needs the `tzdata` package,
       which the standalone build includes).
 - [x] Edit full rules (limits, allowed hours) from Home Assistant, not only
-      the block list - `pclink.set_rule` / `pclink.remove_rule`, the
+      the block list - `pcmole.set_rule` / `pcmole.remove_rule`, the
       `rule_set` / `rule_remove` JSON actions (`core.py`; loosening is
       PIN-gated by `rules.rule_loosens`).
 - [x] Check the code signature of a downloaded update - `codesign.py`
@@ -95,9 +95,9 @@ that are still open.
 - [x] Per-rule weekly budgets - `weekly_limit_minutes` on a rule (`rules.py`;
       `<rule> weekly limit` number, `<rule> remaining this week` sensor).
 - [x] "All PCs" roll-up computed inside the integration
-      (`custom_components/pclink/rollup.py`).
+      (`custom_components/pcmole/rollup.py`).
 - [x] Per-seat display power control - a `display` switch per user,
-      `pclink.display` (`agent/win_activity.py: set_display_power`).
+      `pcmole.display` (`agent/win_activity.py: set_display_power`).
 - [x] Shared budgets across PCs through the integration - Home Assistant
       passes every PC the usage of the others (`rollup.py`; the `peer_usage` command, `fleet.update_peers`).
 - [x] The installer script of a signed update is signed and checked like the
@@ -106,9 +106,9 @@ that are still open.
 
 - [x] Ask for more time from the tray, answered from Home Assistant -
       `time_limits.time_requests` (`agent/tray.py`, `core.py`;
-      `pclink.answer_time_request`, the `time_requested` trigger).
+      `pcmole.answer_time_request`, the `time_requested` trigger).
 - [x] Profiles (holiday / school day) - `time_limits.profiles`, per-user
-      `profiles` (`timekeeper.py`; a `profile` select, `pclink.set_profile`).
+      `profiles` (`timekeeper.py`; a `profile` select, `pcmole.set_profile`).
 - [x] Weekly summary per user - the `time last week` sensor and the
       `weekly_summary` trigger (`store.summary_range`, `core.py`).
 - [x] Bonus minutes and bedtime extensions shared across PCs with a shared
@@ -119,7 +119,7 @@ that are still open.
 - [x] Warnings that show over a full-screen game (`agent/main.py`).
 - [x] Events missed while Home Assistant was away are replayed; repair issues
       for a PC at a new address or a different PC answering
-      (`custom_components/pclink`).
+      (`custom_components/pcmole`).
 - [x] HTTPS for the local API with certificate pinning, an admin token, a
       hash-pinned build and an upgrade that rolls back (`api.py`,
       `packaging/install.ps1`).

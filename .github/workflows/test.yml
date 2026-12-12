@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   service:
-    name: PC Link service (pure-Python tests)
+    name: PC Mole service (pure-Python tests)
     runs-on: ubuntu-latest
     # takes about 2 minutes; a hanging test would otherwise run into GitHub's 6-hour limit
     timeout-minutes: 15
@@ -82,7 +82,7 @@ jobs:
       # pinned to a commit (the branch moves): main as of 2026-11-27; it runs the
       # ghcr.io/hacs/action:main image whatever commit it is. No check is ignored - the
       # HACS default catalog accepts none. The brand images are in
-      # custom_components/pclink/brand/ (Home Assistant 2026.3+).
+      # custom_components/pcmole/brand/ (Home Assistant 2026.3+).
       - uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa
         with:
           category: integration

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from pclink import telemetry as telemetry_module
-from pclink.config import Config
-from pclink.telemetry import Telemetry
+from pcmole import telemetry as telemetry_module
+from pcmole.config import Config
+from pcmole.telemetry import Telemetry
 
 from .test_fix_core import NOW, build, session, tick
 

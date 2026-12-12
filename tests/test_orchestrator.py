@@ -6,10 +6,10 @@ from datetime import datetime
 import pytest
 import yaml
 
-from pclink.config import Config
-from pclink.core import Orchestrator
-from pclink.models import SessionInfo
-from pclink.store import Store
+from pcmole.config import Config
+from pcmole.core import Orchestrator
+from pcmole.models import SessionInfo
+from pcmole.store import Store
 
 
 @pytest.fixture(autouse=True)
@@ -157,7 +157,7 @@ def session(user="kevin", sid=2, **kw):
 
 
 def report(sid=2, name="chrome.exe", domain=None, category=None, idle=0.0, ts=None, **kw):
-    from pclink.models import AgentReport, ForegroundInfo
+    from pcmole.models import AgentReport, ForegroundInfo
     fg = ForegroundInfo(pid=100, name=name, exe=kw.pop("exe", ""), title=kw.pop("title", ""), fullscreen=kw.pop("fullscreen", False)) if name else None
     return AgentReport(session_id=sid, ts=ts if ts is not None else 0.0, idle_seconds=idle, foreground=fg, domain=domain, **kw)
 
@@ -232,7 +232,7 @@ def test_shutdown_disabled_config_is_ignored():
 def test_activity_tracking_accumulates_gaming(monkeypatch):
     now = datetime(2026, 9, 28, 12, 0, 0)
     orch, sessions, blocker, api = build(now)
-    from pclink.models import AgentReport, ForegroundInfo
+    from pcmole.models import AgentReport, ForegroundInfo
     rep = AgentReport(session_id=2, ts=now.timestamp(),
                       foreground=ForegroundInfo(name="game.exe", exe="C:\\x\\steamapps\\common\\g\\game.exe"))
     orch.on_agent_report(2, rep)
@@ -698,7 +698,7 @@ def test_api_entities_catalog_and_set_action():
     sessions.sessions = [session()]
     orch.tick()
     cat = orch.api_entities()
-    assert cat["device"]["identifiers"] == ["pclink_testpc"] and cat["version"]
+    assert cat["device"]["identifiers"] == ["pcmole_testpc"] and cat["version"]
     assert cat["triggers"]["user"]["time_up"] == "ran out of time" and "started" in cat["triggers"]["pc"]
     assert cat["users"] == {"kevin": {"name": "kevin", "managed": True}, "dad": {"name": "dad", "managed": False}}
     keys = {e["key"] for e in cat["entities"]}

@@ -1,13 +1,13 @@
-# Add Microsoft Defender exclusions for Home Assistant PC Link.
+# Add Microsoft Defender exclusions for Home Assistant PC Mole.
 # Run as Administrator, ON A MACHINE YOU OWN, once. This reduces false
-# positives for the legitimate behaviours PC Link performs (see docs/ANTIVIRUS.md).
+# positives for the legitimate behaviours PC Mole performs (see docs/ANTIVIRUS.md).
 #
 #   powershell -ExecutionPolicy Bypass -File .\defender-exclusion.ps1
 
 $ErrorActionPreference = "Stop"
 
-$installDir = Join-Path $env:ProgramFiles "PCLink"      # standalone build (install.ps1)
-$dataDir    = Join-Path $env:ProgramData "PCLink"       # configuration, statistics, logs
+$installDir = Join-Path $env:ProgramFiles "PC Mole"      # standalone build (install.ps1)
+$dataDir    = Join-Path $env:ProgramData "PC Mole"       # configuration, statistics, logs
 
 # Accounts that may change a program Defender is told to leave alone: LocalSystem, Administrators,
 # TrustedInstaller, and CREATOR OWNER (which only ever applies to what an account created itself).
@@ -52,8 +52,8 @@ function Test-AdminOnly([string]$Exe) {
 Write-Host "Adding Defender exclusions..."
 if (Test-Path $installDir) {
     Add-MpPreference -ExclusionPath $installDir
-    Add-MpPreference -ExclusionProcess (Join-Path $installDir "pclink.exe")
-    Add-MpPreference -ExclusionProcess (Join-Path $installDir "pclink-agent.exe")
+    Add-MpPreference -ExclusionProcess (Join-Path $installDir "pcmole.exe")
+    Add-MpPreference -ExclusionProcess (Join-Path $installDir "pcmole-agent.exe")
 }
 Add-MpPreference -ExclusionPath $dataDir
 
@@ -61,7 +61,7 @@ Add-MpPreference -ExclusionPath $dataDir
 # but only one that only administrators can change (whichever python comes first on PATH could be
 # one in a user's profile).
 $python = (Get-Command python -ErrorAction SilentlyContinue).Source
-if ($python -and -not (Test-Path (Join-Path $installDir "pclink.exe"))) {
+if ($python -and -not (Test-Path (Join-Path $installDir "pcmole.exe"))) {
     if (Test-AdminOnly $python) {
         Add-MpPreference -ExclusionProcess $python
         $pythonw = Join-Path (Split-Path -Parent $python) "pythonw.exe"

@@ -11,12 +11,12 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from pclink import core as core_module
-from pclink.config import Config
-from pclink.core import Orchestrator, _public_url
-from pclink.models import AgentReport, SessionInfo
-from pclink.store import Store
-from pclink.timekeeper import FOCUS_TRUST_SECONDS, TimeKeeper
+from pcmole import core as core_module
+from pcmole.config import Config
+from pcmole.core import Orchestrator, _public_url
+from pcmole.models import AgentReport, SessionInfo
+from pcmole.store import Store
+from pcmole.timekeeper import FOCUS_TRUST_SECONDS, TimeKeeper
 
 from .test_fix_core import (BASE, NOW, FakeApi, FakeBlocker, FakeSessions, build, events, report, session, tick,
                             user_state)

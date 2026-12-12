@@ -1,13 +1,13 @@
 # Workplace mode
 
-PC Link has two modes, chosen with one line in `config.yaml`:
+PC Mole has two modes, chosen with one line in `config.yaml`:
 
 ```yaml
 mode: parental     # time limits and parental controls (the default)
 mode: workplace    # activity statistics of employees
 ```
 
-In **workplace mode** PC Link records how the working time at a PC is spent:
+In **workplace mode** PC Mole records how the working time at a PC is spent:
 time at **work** programs and websites, time at **other** ones, and **idle**,
 **away** and **locked** time. Nothing is limited or blocked, no screenshots are
 taken, and no window titles or page addresses are recorded. The tray icon
@@ -80,7 +80,7 @@ workplace:
 - The `time_limits:` section stays in the file but is not in force. Switching
   back to `mode: parental` brings it back.
 
-`pclink.exe check-config` shows what is recorded, for whom and when, as
+`pcmole.exe check-config` shows what is recorded, for whom and when, as
 `config.yaml` says it. Home Assistant may have changed the lists and hours
 since (see below); the PC's *Work programs and websites* sensor shows what is
 in force.
@@ -101,7 +101,7 @@ may do everything. See [HOMEASSISTANT.md](HOMEASSISTANT.md) and
 called by an administrator or an automation.
 
 ```yaml
-action: pclink.set_workplace
+action: pcmole.set_workplace
 data:
   add: [code.exe, gitlab.com]         # programs (name.exe) or websites, one by one
   remove: [spotify.exe]
@@ -115,7 +115,7 @@ programs and websites** (sensor; the lists, the hours and which of them were
 set in Home Assistant as attributes), **Work hours** (a text field holding the
 hours on one line), **Add work program or website** and **Remove work program
 or website** (text fields), and **Reset work settings to config.yaml** (button).
-Sending the PC Link (all PCs) device the action changes every PC.
+Sending the PC Mole (all PCs) device the action changes every PC.
 
 - The changes are stored on the PC and survive restarts. A list (or the hours)
   set in Home Assistant is used instead of the one in `config.yaml`, also
@@ -169,7 +169,7 @@ Home Assistant gets, per recorded employee:
 
 Next to them are the administrator's controls that are not parental: volume,
 display, log off, lock, message. The PC gets a *Mode* sensor (diagnostic), the
-*PC Link mode* select (see [Switching modes](#switching-modes)), the
+*PC Mole mode* select (see [Switching modes](#switching-modes)), the
 work-settings entities described above, and the `mode_changed` and
 `workplace_changed` device triggers.
 
@@ -192,9 +192,9 @@ Change `mode:` and save. The service applies it without a restart: the agents
 restart with the new settings, Home Assistant gets the new entities, and the
 *My activity* server starts or stops.
 
-Or switch it from Home Assistant: the PC's **PC Link mode** select
+Or switch it from Home Assistant: the PC's **PC Mole mode** select
 (*parental* / *workplace*). It is a configuration entity, disabled until you
-enable it (*Settings > Devices & services > PC Link >* the PC *> Entities*),
+enable it (*Settings > Devices & services > PC Mole >* the PC *> Entities*),
 because workplace mode switches all parental control off. Choosing a mode needs
 the admin token (`api.admin_token`; without one, `api.token`), also when
 `api.allow_config_edit` is off. The service changes only the `mode:` line of
@@ -208,7 +208,7 @@ log records `mode_set`, then `mode` with the `mode_changed` trigger.
 On the switch to workplace mode, the accounts of `time_limits:` whose login is
 blocked get it back, with the logon hours an administrator had given them
 before the first block. This happens once, also when the switch is made while
-the service is stopped. `pclink.exe unblock-all` does the same by hand.
+the service is stopped. `pcmole.exe unblock-all` does the same by hand.
 
 ## Limits
 

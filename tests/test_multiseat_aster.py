@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import time
 
-from pclink.winsessions import WindowsSessions, aster_seat
+from pcmole.winsessions import WindowsSessions, aster_seat
 
 from .test_fix_core import NOW, build, report, tick, user_state
 
@@ -47,7 +47,7 @@ def test_an_aster_workplace_is_an_active_seat(caplog):
     assert not aster_seat("disconnected", "") and not aster_seat("active", "Multiseat")
     assert not aster_seat("disconnected", "RDP-Tcp#3")
     ws = _aster_sessions(extra=[{"SessionId": 3, "State": WTS_DISCONNECTED, "WinStationName": ""}])
-    with caplog.at_level(logging.INFO, logger="pclink.winsessions"):
+    with caplog.at_level(logging.INFO, logger="pcmole.winsessions"):
         got = {s.session_id: s for s in ws.list_sessions()}
         ws.list_sessions()
     assert (got[1].state, got[1].station) == ("active", "Console")
@@ -87,8 +87,8 @@ def test_a_locked_aster_seat_is_known_from_its_agent():
 
 
 def test_the_agent_takes_the_service_count_of_other_seats():
-    from pclink.agent import win_presence as p
-    from pclink.agent.main import Agent
+    from pcmole.agent import win_presence as p
+    from pcmole.agent.main import Agent
 
     signals = p.PresenceSignals(controller=False)
     signals._other_seats, signals._seats_checked = False, time.monotonic()   # Windows shows this seat alone

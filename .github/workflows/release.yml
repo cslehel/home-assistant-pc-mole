@@ -4,12 +4,12 @@ name: Release
 # by build.yml) and release notes from CHANGELOG.md. Three ways to start it:
 #
 #  * Actions tab > Release > Run workflow (on main): creates the tag vX.Y.Z for
-#    the version in pclink/__init__.py and publishes the release.
+#    the version in pcmole/__init__.py and publishes the release.
 #  * Push a tag vX.Y.Z.
 #  * Create the release by hand on GitHub with a new tag vX.Y.Z: the tag push
 #    starts this workflow, which attaches the zip (and fills in empty notes).
 #
-# The tag must match the version in pclink/__init__.py, manifest.json and
+# The tag must match the version in pcmole/__init__.py, manifest.json and
 # pyproject.toml, and CHANGELOG.md must have a section for it.
 
 on:
@@ -18,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release, e.g. 0.3.0 (leave empty for the version in pclink/__init__.py)"
+        description: "Version to release, e.g. 0.3.0 (leave empty for the version in pcmole/__init__.py)"
         required: false
         default: ""
 
@@ -58,11 +58,11 @@ jobs:
             tag="v${wanted#v}"
           fi
           version="${tag#v}"
-          manifest=$(python3 -c "import json; print(json.load(open('custom_components/pclink/manifest.json'))['version'])")
+          manifest=$(python3 -c "import json; print(json.load(open('custom_components/pcmole/manifest.json'))['version'])")
           pyproject=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           echo "tag=$tag package=$BUILT manifest=$manifest pyproject=$pyproject"
           if [ "$version" != "$BUILT" ] || [ "$version" != "$manifest" ] || [ "$version" != "$pyproject" ]; then
-            echo "::error::$tag does not match the version in pclink/__init__.py ($BUILT), manifest.json ($manifest) and pyproject.toml ($pyproject)"
+            echo "::error::$tag does not match the version in pcmole/__init__.py ($BUILT), manifest.json ($manifest) and pyproject.toml ($pyproject)"
             exit 1
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
@@ -77,22 +77,45 @@ jobs:
           # the zip from the signing job (signed when a certificate is configured)
           name: ${{ needs.build.outputs.release_artifact }}
 
+      # PC Mole was called PC Link before 0.7.0, and a PC that still runs PC Link updates itself
+      # to this release: its updater looks for PCLink-<version>-windows-x64.zip with a PCLink
+      # folder and a pclink.exe in it.  This is the same package under those names (pclink.exe is
+      # a copy of pcmole.exe that is there to be recognised; install.ps1 does not install it and
+      # takes the PC Link installation over).  It adds a file the signed catalog does not list,
+      # which only a signed PC Link would mind: no signed PC Link was ever published.
+      # Remove this step once no PC Link is left to update.
+      - name: The same package under the name PC Link's updater looks for
+        id: pclink
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          ZIP: ${{ needs.build.outputs.artifact }}.zip
+        run: |
+          legacy="PCLink-${TAG#v}-windows-x64.zip"
+          mkdir pclink-package
+          unzip -q "$ZIP" -d pclink-package
+          mv pclink-package/pcmole pclink-package/PCLink
+          cp pclink-package/PCLink/pcmole.exe pclink-package/PCLink/pclink.exe
+          (cd pclink-package && zip -q -r "../$legacy" PCLink)
+          ls -l "$legacy"
+          echo "zip=$legacy" >> "$GITHUB_OUTPUT"
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
           ZIP: ${{ needs.build.outputs.artifact }}.zip
+          LEGACY_ZIP: ${{ steps.pclink.outputs.zip }}
         run: |
           if gh release view "$TAG" > /dev/null 2>&1; then
-            echo "Release $TAG exists already: attaching the zip."
-            gh release upload "$TAG" "$ZIP" --clobber
+            echo "Release $TAG exists already: attaching the zips."
+            gh release upload "$TAG" "$ZIP" "$LEGACY_ZIP" --clobber
             if [ -z "$(gh release view "$TAG" --json body --jq .body)" ]; then
               gh release edit "$TAG" --notes-file notes.md
             fi
           elif [ "$GITHUB_EVENT_NAME" = "push" ]; then
-            gh release create "$TAG" "$ZIP" --title "PC Link $TAG" --notes-file notes.md --verify-tag
+            gh release create "$TAG" "$ZIP" "$LEGACY_ZIP" --title "PC Mole $TAG" --notes-file notes.md --verify-tag
           else
             # Run from the Actions tab: create the tag on the commit this run was started on.
-            gh release create "$TAG" "$ZIP" --title "PC Link $TAG" --notes-file notes.md --target "$GITHUB_SHA"
+            gh release create "$TAG" "$ZIP" "$LEGACY_ZIP" --title "PC Mole $TAG" --notes-file notes.md --target "$GITHUB_SHA"
           fi
           gh release view "$TAG" --json url,assets --jq '.url, (.assets[] | "  " + .name)'

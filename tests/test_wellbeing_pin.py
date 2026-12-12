@@ -1,8 +1,8 @@
 from datetime import date
 
-from pclink.config import BreakConfig, TimeLimitsConfig
-from pclink.pin import ParentPin, hash_pin
-from pclink.wellbeing import BreakReminder
+from pcmole.config import BreakConfig, TimeLimitsConfig
+from pcmole.pin import ParentPin, hash_pin
+from pcmole.wellbeing import BreakReminder
 
 
 def _use(br, cfg, start, end, day, step=30.0):
@@ -138,7 +138,7 @@ def test_break_streak_does_not_span_a_sleep_gap_or_a_clock_step():
 
 
 def test_pin_lockout_survives_a_restart_when_given_a_store():
-    from pclink.store import Store
+    from pcmole.store import Store
 
     store = Store(":memory:")
     cfg = TimeLimitsConfig(parent_pin="1234", pin_max_attempts=3, pin_lockout_seconds=600)

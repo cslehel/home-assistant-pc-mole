@@ -1,4 +1,4 @@
-"""The relay from the local API to the user simulator (pclink/usersim_relay.py): its decisions, the
+"""The relay from the local API to the user simulator (pcmole/usersim_relay.py): its decisions, the
 API endpoint end to end (with the real simulator's HTTP handler on the other side), the switch,
 the command and its admin level, and - on Windows - who the simulator trusts."""
 from __future__ import annotations
@@ -16,9 +16,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from pclink import usersim_relay as relay
-from pclink.api import ApiServer, is_admin_command
-from pclink.config import ApiConfig
+from pcmole import usersim_relay as relay
+from pcmole.api import ApiServer, is_admin_command
+from pcmole.config import ApiConfig
 from tests.test_orchestrator import build, session
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -91,7 +91,7 @@ def test_find_keeps_simulators_of_the_sessions_asked_for():
     listening = [(47400, 10), (47401, 11), (47402, 12), (47400, 10)]
     sessions = {10: 2, 11: 3, 12: 2}
     found = relay.find([2], listeners_fn=lambda: listening, session_fn=sessions.get,
-                       probe_fn=lambda port: {"app": "pclink-usersim", "version": "1"} if port != 47402 else None)
+                       probe_fn=lambda port: {"app": "pcmole-usersim", "version": "1"} if port != 47402 else None)
     assert found == [{"port": 47400, "pid": 10, "session": 2, "version": "1"}]
     assert relay.find([], listeners_fn=lambda: listening, session_fn=sessions.get, probe_fn=lambda p: {}) == []
 
@@ -105,7 +105,7 @@ class _Echo(BaseHTTPRequestHandler):
     def _answer(self, body: bytes = b""):
         _Echo.seen.append({"method": self.command, "path": self.path, "headers": dict(self.headers), "body": body})
         if self.path == "/ping":
-            data, ctype = json.dumps({"app": "pclink-usersim", "version": "9"}).encode(), "application/json"
+            data, ctype = json.dumps({"app": "pcmole-usersim", "version": "9"}).encode(), "application/json"
         elif self.path == "/screenshot":
             data, ctype = b"\x89PNG-fake", "image/png"
         else:
@@ -139,7 +139,7 @@ def test_forward_and_probe(echo):
     assert status == 200 and "json" in ctype and json.loads(data)["path"] == "/do?x=1"
     seen = _Echo.seen[-1]
     assert seen["headers"].get(relay.RELAY_HEADER) == "1" and "Authorization" not in seen["headers"]
-    assert relay.probe(echo) == {"app": "pclink-usersim", "version": "9"}
+    assert relay.probe(echo) == {"app": "pcmole-usersim", "version": "9"}
     srv = ThreadingHTTPServer(("127.0.0.1", 0), BaseHTTPRequestHandler)   # answers 501: no simulator
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     try:
@@ -177,7 +177,7 @@ class _RecordingSim:
 
     def __init__(self):
         self.calls, self.scenarios = [], {}
-        self.pclink = self
+        self.pcmole = self
 
     def do(self, name, params):
         self.calls.append((name, dict(params)))

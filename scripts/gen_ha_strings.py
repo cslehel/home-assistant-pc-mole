@@ -3,14 +3,14 @@
 Usage: python scripts/gen_ha_strings.py [repository root, default: this script's parent folder]
 
 The action texts live here.  The device triggers do not: their types and labels are read
-from pclink/entities.py (USER_TRIGGERS / PC_TRIGGERS), the place that defines the events,
-and the copy of the type lists in custom_components/pclink/const.py is rewritten to match.
+from pcmole/entities.py (USER_TRIGGERS / PC_TRIGGERS), the place that defines the events,
+and the copy of the type lists in custom_components/pcmole/const.py is rewritten to match.
 So after an event type is added on the PC side, running this script is all there is to do.
 Nothing is written unless every check passes.
 """
 import ast, json, pathlib, re, sys, yaml
 ROOT = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else pathlib.Path(__file__).resolve().parent.parent
-device = {"name": "PC", "description": "The PC to send this to. Optional when only one PC is configured. PC Link (all PCs) sends it to every PC, for the actions where that makes sense."}
+device = {"name": "PC", "description": "The PC to send this to. Optional when only one PC is configured. PC Mole (all PCs) sends it to every PC, for the actions where that makes sense."}
 user = {"name": "User", "description": "Windows login name of the user."}
 opt_user = {"name": "User", "description": "Windows login name; leave empty for every active session."}
 pin = {"name": "Parent PIN", "description": "Needed for actions that loosen a limit when a parent PIN is configured and not unlocked."}
@@ -126,10 +126,10 @@ def _assigned(path, name):
 
 
 def _trigger_labels(name):
-    """type -> label from pclink/entities.py, checked: the labels end up in the automation editor."""
-    labels = _assigned("pclink/entities.py", name)
+    """type -> label from pcmole/entities.py, checked: the labels end up in the automation editor."""
+    labels = _assigned("pcmole/entities.py", name)
     if not isinstance(labels, dict) or not labels:
-        raise SystemExit(f"error: {name} in pclink/entities.py must be a non-empty dict of type -> label")
+        raise SystemExit(f"error: {name} in pcmole/entities.py must be a non-empty dict of type -> label")
     for kind, label in labels.items():
         if not (isinstance(kind, str) and re.fullmatch(r"[a-z][a-z0-9_]*", kind)):
             raise SystemExit(f"error: {name}: {kind!r} is not a usable trigger type (lower case, digits, underscores)")
@@ -150,7 +150,7 @@ address_help = {
     "host": "IP address or host name of the PC.",
     "port": "api.port on the PC (default 47392).",
     "tls": "Switch on when the PC serves HTTPS (api.tls_cert and api.tls_key in its config.yaml).",
-    "fingerprint": "SHA-256 fingerprint of the PC's certificate, as `pclink make-cert` prints it. Needed for a self-signed certificate; only that certificate is then accepted.",
+    "fingerprint": "SHA-256 fingerprint of the PC's certificate, as `pcmole make-cert` prints it. Needed for a self-signed certificate; only that certificate is then accepted.",
 }
 errors = {
     "cannot_connect": "Could not connect. Check the address, that api.enabled is true, api.host is 0.0.0.0 and the Windows firewall allows the port.",
@@ -158,7 +158,7 @@ errors = {
     "invalid_host": "That is not a host name or an address.",
     "invalid_fingerprint": "A SHA-256 fingerprint has 64 hexadecimal digits.",
     "tls_error": "The PC's certificate was not accepted. Check the fingerprint, and that HTTPS is switched on here exactly when the PC serves it.",
-    "outdated": "The PC Link service on that PC is too old for this integration; update it.",
+    "outdated": "The PC Mole service on that PC is too old for this integration; update it.",
     "wrong_device": "That address belongs to a different PC.",
     "token_required": "Enter the API token: it is only kept for the address the PC has now, or when the PC has to show the pinned certificate.",
     "too_many_attempts": "The PC refuses this address for a while after too many wrong tokens. Wait a few minutes and try again.",
@@ -173,7 +173,7 @@ strings = {
         "step": {
             "user": {
                 "title": "Add a PC",
-                "description": "On the PC, enable the local API in config.yaml (run `python -m pclink api-token` for a ready-made block) and restart the service.",
+                "description": "On the PC, enable the local API in config.yaml (run `python -m pcmole api-token` for a ready-made block) and restart the service.",
                 "data": dict(address),
                 "data_description": {**address_help, "token": "api.token from the PC's config.yaml."},
             },
@@ -212,7 +212,7 @@ strings = {
             "fix_flow": {
                 "step": {"address": {
                     "title": "Where is {name} now?",
-                    "description": "The address configured for this PC is now used by another PC Link PC, so nothing is read from it or sent to it. Enter the address {name} has now, and its API token unless the certificate stays pinned. Its connection now: {security}.",
+                    "description": "The address configured for this PC is now used by another PC Mole PC, so nothing is read from it or sent to it. Enter the address {name} has now, and its API token unless the certificate stays pinned. Its connection now: {security}.",
                     "data": dict(address),
                     "data_description": {**address_help, "token": keep_token},
                 }},
@@ -242,7 +242,7 @@ strings = {
 }
 # -- consistency checks: all of them run BEFORE anything is written -------------------------
 problems = []
-svc_yaml = yaml.safe_load((ROOT / "custom_components/pclink/services.yaml").read_text(encoding="utf-8"))
+svc_yaml = yaml.safe_load((ROOT / "custom_components/pcmole/services.yaml").read_text(encoding="utf-8"))
 if set(svc_yaml) != set(services):
     problems.append(f"actions only in services.yaml or only in this script: {sorted(set(svc_yaml) ^ set(services))}")
 for name, spec in svc_yaml.items():
@@ -265,11 +265,11 @@ def _list_source(name, kinds):
     return f"{name} = [\n" + "\n".join(lines + [line]) + "\n]"
 
 
-# The integration's copy of the trigger types (const.py) follows pclink/entities.py.
-const_path = ROOT / "custom_components/pclink/const.py"
+# The integration's copy of the trigger types (const.py) follows pcmole/entities.py.
+const_path = ROOT / "custom_components/pcmole/const.py"
 const_text = new_const = const_path.read_text(encoding="utf-8")
 for const_name, labels in (("USER_TRIGGERS", user_triggers), ("PC_TRIGGERS", pc_triggers)):
-    if list(_assigned("custom_components/pclink/const.py", const_name)) == list(labels):
+    if list(_assigned("custom_components/pcmole/const.py", const_name)) == list(labels):
         continue  # already the same types in the same order: the file is left as it is
     new_const, count = re.subn(rf"^{const_name} = \[.*?^\]", lambda m, n=const_name, k=list(labels): _list_source(n, k),
                                new_const, count=1, flags=re.S | re.M)
@@ -278,7 +278,7 @@ for const_name, labels in (("USER_TRIGGERS", user_triggers), ("PC_TRIGGERS", pc_
 text = json.dumps(strings, indent=2, ensure_ascii=False) + "\n"
 if new_const != const_text:
     const_path.write_text(new_const, encoding="utf-8")
-    print("const.py: trigger types updated from pclink/entities.py")
-(ROOT / "custom_components/pclink/strings.json").write_text(text, encoding="utf-8")
-(ROOT / "custom_components/pclink/translations/en.json").write_text(text, encoding="utf-8")
+    print("const.py: trigger types updated from pcmole/entities.py")
+(ROOT / "custom_components/pcmole/strings.json").write_text(text, encoding="utf-8")
+(ROOT / "custom_components/pcmole/translations/en.json").write_text(text, encoding="utf-8")
 print(f"services.yaml fields match; {len(user_triggers)} user and {len(pc_triggers)} PC trigger types; strings + translations written")

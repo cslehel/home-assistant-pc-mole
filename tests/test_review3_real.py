@@ -17,9 +17,9 @@ import urllib.request
 
 import pytest
 
-from pclink import codesign, discovery, hardening, ipc
-from pclink.api import ApiServer
-from pclink.config import ApiConfig
+from pcmole import codesign, discovery, hardening, ipc
+from pcmole.api import ApiServer
+from pcmole.config import ApiConfig
 
 from .test_api import FakeBackend
 
@@ -299,7 +299,7 @@ def test_old_style_hello_with_the_token_is_turned_away():
 _WATCHER = r"""
 import sys, threading, time
 sys.path.insert(0, sys.argv[2])
-from pclink.agent.main import ServiceWatch
+from pcmole.agent.main import ServiceWatch
 gone = threading.Event()
 ServiceWatch(int(sys.argv[1]), gone.set, period=0.2).start()
 time.sleep(0.4)
@@ -385,7 +385,7 @@ def test_real_signatures_and_their_issuing_ca(tmp_path):
 def test_signature_of_a_file_in_a_folder_with_non_ascii_characters(tmp_path):
     folder = tmp_path / "Szőke Ádám [1]"
     folder.mkdir()
-    exe = str(folder / "pclink é.exe")
+    exe = str(folder / "pcmole é.exe")
     shutil.copyfile(_signed_exe(), exe)
     sig = codesign.read_signature(exe)
     assert sig.valid and "Microsoft" in sig.subject, sig.detail   # was "unknown": PowerShell answered in the OEM code page
@@ -407,10 +407,10 @@ def test_package_with_a_real_catalog(tmp_path):
     found = codesign.read_package(str(pkg))
     assert found.error is None and found.catalog_matches is True
     assert {n: s.status for n, s in found.files.items()} == {
-        "pclink.exe": "valid", "pclink-agent.exe": "valid", "install.ps1": "unsigned", "pclink.cat": "unsigned"}
+        "pcmole.exe": "valid", "pcmole-agent.exe": "valid", "install.ps1": "unsigned", "pcmole.cat": "unsigned"}
     assert codesign.judge(found)[0]                         # an unsigned installation takes it ...
     assert not codesign.judge(found, require=True)[0]       # ... unless a signature is required
-    found.installed = found.files["pclink.exe"]
+    found.installed = found.files["pcmole.exe"]
     assert "install.ps1 is not signed" in codesign.judge(found)[1]   # a signed one wants everything signed
     (pkg / "python3.dll").write_bytes(b"changed")
     assert codesign.read_package(str(pkg)).catalog_matches is False

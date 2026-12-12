@@ -2,11 +2,11 @@
 
 ## Requirements
 - Windows 10 or 11 (64-bit).
-- The **PC Link integration** in Home Assistant, which talks to the PC's local
+- The **PC Mole integration** in Home Assistant, which talks to the PC's local
   API (`api:` in the config, off by default). See
   [HOMEASSISTANT.md](HOMEASSISTANT.md).
 - Optional: [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
-  for CPU/GPU/motherboard temperatures and fan speeds. PC Link does not ship
+  for CPU/GPU/motherboard temperatures and fan speeds. PC Mole does not ship
   `LibreHardwareMonitorLib.dll`; it loads the one of your installation
   (`hardware_sensors.lhm_dll_path`) into the SYSTEM service. Use **0.9.5 or
   later**: earlier versions install the WinRing0 driver, which lets any local
@@ -17,38 +17,38 @@
 
 ## Install the standalone version (recommended)
 
-1. Download `PCLink-<version>-windows-x64.zip` from the
-   [Releases](https://github.com/cslehel/home-assistant-pc-link/releases) page.
+1. Download `pcmole-<version>-windows-x64.zip` from the
+   [Releases](https://github.com/cslehel/home-assistant-pc-mole/releases) page.
    Right-click it, choose **Properties**, tick **Unblock**, click OK, then
    extract it.
 2. Double-click **install.cmd** and allow the administrator prompt. The first
-   run creates `%ProgramData%\PCLink\config.yaml` and opens it in Notepad.
+   run creates `%ProgramData%\PC Mole\config.yaml` and opens it in Notepad.
 3. Fill in the configuration, save, and double-click **install.cmd** again.
 
 The installer (`install.ps1`, which `install.cmd` runs):
 
-- copies the program to `C:\Program Files\PCLink`. The service must run from a
+- copies the program to `C:\Program Files\PC Mole`. The service must run from a
   folder only administrators can change, otherwise a standard user could swap
   the executable;
 - validates the configuration and stops if it has errors;
 - installs the service with tamper resistance and auto-restart, and starts it;
-- restricts `%ProgramData%\PCLink` (configuration, database, service log) to
+- restricts `%ProgramData%\PC Mole` (configuration, database, service log) to
   administrators and SYSTEM, see [SECURITY.md](SECURITY.md#the-data-folder);
 - opens the firewall port when the local API is enabled for the LAN: for
-  `pclink.exe` only, on the port `api.port` says, and removes the rule again
+  `pcmole.exe` only, on the port `api.port` says, and removes the rule again
   when the API is switched off or bound to this PC only.
 
 Because of that restriction, open `config.yaml` from an editor started **as
 administrator** (for example search for Notepad, right-click, *Run as
 administrator*, then File > Open). If the installer finds files in the data
 folder that were not written by an administrator (a `config.yaml`, a
-`pclink.db`) it lists them, before anything else touches the folder, and
+`pcmole.db`) it lists them, before anything else touches the folder, and
 waits. When the folder is secured for the first time such files are moved
 into a `quarantine-<date>-<time>` folder inside it and not used; check them
 (the configuration's `commands:` and `apps:`: the service runs `commands:` as
-SYSTEM) before moving anything back, and delete a database you do not know. If `%ProgramData%\PCLink` turns out to be a
+SYSTEM) before moving anything back, and delete a database you do not know. If `%ProgramData%\PC Mole` turns out to be a
 link or junction to another folder, the installer stops: remove the link
-(`rmdir "%ProgramData%\PCLink"`) and run it again
+(`rmdir "%ProgramData%\PC Mole"`) and run it again
 ([why](SECURITY.md#the-data-folder)).
 
 Options, from PowerShell: `.\install.ps1 -NoHarden` skips tamper resistance,
@@ -57,27 +57,39 @@ Options, from PowerShell: `.\install.ps1 -NoHarden` skips tamper resistance,
 **Upgrading:** run the new version's `install.cmd`; configuration and
 statistics are kept. It also converts an existing Python-based installation.
 An upgrade does not leave the PC without a running service: the new version is
-copied to `C:\Program Files\PCLink.new` and checked (it must start, and accept
+copied to `C:\Program Files\PC Mole.new` and checked (it must start, and accept
 your configuration) before anything is stopped; then the folders are swapped
 and the service is started. If the new version does not start, or stops again
 within a few seconds, the previous one is put back and started, and the
 installer says so. What happened is also written to
-`%ProgramData%\PCLink\install-result.json`, which the service shows on the
-*PC Link update* entity (`last_install`).
+`%ProgramData%\PC Mole\install-result.json`, which the service shows on the
+*PC Mole update* entity (`last_install`).
+
+**Coming from PC Link** (what PC Mole was called before 0.7.0): the same
+`install.cmd` takes it over, and so does PC Link's own update to 0.7.0 or
+later. PC Link is stopped, its data folder `%ProgramData%\PCLink` is copied to
+`%ProgramData%\PC Mole` (the database and the log under their new names, the
+paths in `config.yaml` that pointed into the old folder corrected), and the
+`pcmole` service is installed and started. Only then are the PC Link service,
+`C:\Program Files\PCLink`, its firewall rule and its data folder removed;
+when the new service does not start, everything of PC Mole is removed again
+and PC Link is started as it was. The API's token and certificate stay the
+same. A Python-based PC Link is not taken over: see the
+[0.7.0 notes](../CHANGELOG.md).
 
 **Uninstalling:** `uninstall.cmd` removes the service (restoring the logon
 rights of every managed user first), the firewall rule and the program folder.
-Configuration and statistics stay in `%ProgramData%\PCLink`; add `-Purge` when
+Configuration and statistics stay in `%ProgramData%\PC Mole`; add `-Purge` when
 running `uninstall.ps1` from PowerShell to delete them too.
 
-**What is in the zip:** `pclink.exe` (command line and the service itself),
-`pclink-agent.exe` (the per-user agent and tray icon, started by the service in
+**What is in the zip:** `pcmole.exe` (command line and the service itself),
+`pcmole-agent.exe` (the per-user agent and tray icon, started by the service in
 each session), the `_internal` folder with the bundled Python runtime and
 libraries (including the optional ones: NVIDIA metrics, auto-discovery,
 in-process LibreHardwareMonitor sensors, JPEG screenshots, now-playing from
 Windows' media controls), the install and
 uninstall scripts, and `defender-exclusion.ps1`. Run
-`"C:\Program Files\PCLink\pclink.exe" selftest` to see which components are
+`"C:\Program Files\PC Mole\pcmole.exe" selftest` to see which components are
 available.
 
 ## Install from Python (alternative)
@@ -88,17 +100,17 @@ Needs Python 3.9+ (3.11+ recommended) installed **for all users**.
 
 ```powershell
 pip install -r requirements-windows.txt
-python -m pclink init-config
-notepad %ProgramData%\PCLink\config.yaml
-python -m pclink check-config
-python -m pclink run            # foreground test; Ctrl+C to stop
+python -m pcmole init-config
+notepad "%ProgramData%\PC Mole\config.yaml"
+python -m pcmole check-config
+python -m pcmole run            # foreground test; Ctrl+C to stop
 ```
 
 Then, from an **elevated** prompt:
 
 ```powershell
-python -m pclink install        # installs + hardens + sets auto-restart
-python -m pclink start
+python -m pcmole install        # installs + hardens + sets auto-restart
+python -m pcmole start
 ```
 
 Or run `scripts\install-service.ps1` which does the whole sequence.
@@ -110,21 +122,21 @@ standalone version takes care of this by installing into `Program Files`.
 
 ## Operating the service
 
-With the standalone version, use `"C:\Program Files\PCLink\pclink.exe"` in
-place of `python -m pclink` below.
+With the standalone version, use `"C:\Program Files\PC Mole\pcmole.exe"` in
+place of `python -m pcmole` below.
 
 | Command | Effect |
 |---|---|
-| `python -m pclink start` / `stop` / `restart` | control the service (from an administrator prompt; otherwise "Access is denied") |
-| `python -m pclink remove` | uninstall (restores default ACL first) |
-| `python -m pclink harden` / `unharden` | toggle tamper resistance; says what worked and ends with an error when something did not (for example without an administrator prompt) |
-| `python -m pclink check-config` | validate the config file |
-| `python -m pclink pin-hash` | ask for the parent PIN and print a `parent_pin_hash` value for the config (`pin-hash 1234` also works, but leaves the PIN in the command history) |
-| `python -m pclink make-cert` | create a certificate for HTTPS on the local API and print the `api:` lines and its fingerprint ([API.md](API.md#https)) |
-| `python -m pclink unblock-all` | emergency: restore logon rights for all managed users |
-| `python -m pclink setup-api` | set up the local API for the Home Assistant integration in `config.yaml` (on for the LAN, a token, HTTPS with a new certificate), restart the service and print the token; keeps an existing token and certificate; `--show` only prints them ([HOMEASSISTANT.md](HOMEASSISTANT.md#setup)) |
-| `python -m pclink api-token` | print a random API token + the `api:` block for the Home Assistant integration |
-| `python -m pclink selftest` | list which components (optional backends) are available |
+| `python -m pcmole start` / `stop` / `restart` | control the service (from an administrator prompt; otherwise "Access is denied") |
+| `python -m pcmole remove` | uninstall (restores default ACL first) |
+| `python -m pcmole harden` / `unharden` | toggle tamper resistance; says what worked and ends with an error when something did not (for example without an administrator prompt) |
+| `python -m pcmole check-config` | validate the config file |
+| `python -m pcmole pin-hash` | ask for the parent PIN and print a `parent_pin_hash` value for the config (`pin-hash 1234` also works, but leaves the PIN in the command history) |
+| `python -m pcmole make-cert` | create a certificate for HTTPS on the local API and print the `api:` lines and its fingerprint ([API.md](API.md#https)) |
+| `python -m pcmole unblock-all` | emergency: restore logon rights for all managed users |
+| `python -m pcmole setup-api` | set up the local API for the Home Assistant integration in `config.yaml` (on for the LAN, a token, HTTPS with a new certificate), restart the service and print the token; keeps an existing token and certificate; `--show` only prints them ([HOMEASSISTANT.md](HOMEASSISTANT.md#setup)) |
+| `python -m pcmole api-token` | print a random API token + the `api:` block for the Home Assistant integration |
+| `python -m pcmole selftest` | list which components (optional backends) are available |
 
 Configuration changes are picked up automatically (hot reload); a few
 settings need a restart (`storage`, `logging`, `hardware_sensors`, the
@@ -133,7 +145,7 @@ agent's IPC port, the `api` section including both tokens, `time_limits.block_me
 full list is in [API.md](API.md#hot-reload)). An invalid file is rejected and
 the service keeps its previous configuration. That also holds across a
 restart: the configuration the service starts with is copied to
-`%ProgramData%\PCLink\config.last-good.yaml`, and when `config.yaml` does not
+`%ProgramData%\PC Mole\config.last-good.yaml`, and when `config.yaml` does not
 load at the start of the service (a typing error, a deleted file) the service
 runs with that copy instead of not running at all. It says so loudly - an
 error in the service log and in Windows' event log, and a `config_invalid`
@@ -169,10 +181,10 @@ elevated PowerShell prompt - for the service's program only, so that no other
 program on the PC can receive on that port:
 
 ```powershell
-New-NetFirewallRule -DisplayName "PC Link API" -Direction Inbound -Protocol TCP -LocalPort 47392 -Program "C:\Program Files\PCLink\pclink.exe" -Action Allow -Profile Private
+New-NetFirewallRule -DisplayName "PC Mole API" -Direction Inbound -Protocol TCP -LocalPort 47392 -Program "C:\Program Files\PC Mole\pcmole.exe" -Action Allow -Profile Private
 ```
 
-(A Python install runs in `pythonservice.exe`; `sc.exe qc PCLink` shows its
+(A Python install runs in `pythonservice.exe`; `sc.exe qc pcmole` shows its
 path. `scripts\install-service.ps1` stops with an error and makes no rule
 when it cannot find that program: a rule for the port alone would let any
 program on the PC that takes the port be reached from the network.)
@@ -191,40 +203,40 @@ which Windows already allows for its own network discovery on private networks.
 pip install Pillow winrt-runtime winrt-Windows.Media.Control winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.Storage.Streams
 ```
 
-`pclink selftest` lists them as `pillow` and `now-playing`, and `tzdata` for
+`pcmole selftest` lists them as `pillow` and `now-playing`, and `tzdata` for
 the time zone database.
 
 ## Where things live
-- Config: `%ProgramData%\PCLink\config.yaml`
-- Database: `%ProgramData%\PCLink\pclink.db`
-- Service log: `%ProgramData%\PCLink\logs\pclink.log`
-- Screenshots (only with `screenshots.save_to_disk`): `%ProgramData%\PCLink\screenshots\`
-- A downloaded update while it is being installed: `%ProgramData%\PCLink\update\`;
-  the installer's output of the last update: `%ProgramData%\PCLink\update-install.log`;
+- Config: `%ProgramData%\PC Mole\config.yaml`
+- Database: `%ProgramData%\PC Mole\pcmole.db`
+- Service log: `%ProgramData%\PC Mole\logs\pcmole.log`
+- Screenshots (only with `screenshots.save_to_disk`): `%ProgramData%\PC Mole\screenshots\`
+- A downloaded update while it is being installed: `%ProgramData%\PC Mole\update\`;
+  the installer's output of the last update: `%ProgramData%\PC Mole\update-install.log`;
   what it reported: `install-result.json`
-- Who signed the installed copy (for checking updates): `%ProgramData%\PCLink\signer.json`
-- The last configuration that loaded: `%ProgramData%\PCLink\config.last-good.yaml`
-- With `pclink make-cert`: `api-cert.pem` and `api-key.pem` in the same folder
+- Who signed the installed copy (for checking updates): `%ProgramData%\PC Mole\signer.json`
+- The last configuration that loaded: `%ProgramData%\PC Mole\config.last-good.yaml`
+- With `pcmole make-cert`: `api-cert.pem` and `api-key.pem` in the same folder
 
 All of the above are readable by administrators only.
 
-- Agent log, one per user: `%LOCALAPPDATA%\PCLink\logs\agent-<session>.log`
+- Agent log, one per user: `%LOCALAPPDATA%\PC Mole\logs\agent-<session>.log`
   (the agent runs as the user and cannot write to the data folder)
 
 ## Emergency recovery
 If a user is wrongly locked out:
 
 ```powershell
-python -m pclink unblock-all    # restores logon hours / re-enables accounts
+python -m pcmole unblock-all    # restores logon hours / re-enables accounts
 ```
 
 or in Home Assistant toggle the **Time limits** switch off, or send
-`{"action":"unblock","user":"<name>"}` to `pclink/<device_id>/cmd`.
+`{"action":"unblock","user":"<name>"}` to `pcmole/<device_id>/cmd`.
 
 ## Updating
 Standalone version: run the new version's `install.cmd`, or let the PC do it:
 
-- **From Home Assistant:** the **PC Link update** entity shows the installed
+- **From Home Assistant:** the **PC Mole update** entity shows the installed
   and the latest released version and has an *Install* button; **Check for PC
   Link update** looks for a new release at once.
 - **Automatically:** set `auto_install: true`.
@@ -236,15 +248,15 @@ updates:
   allow_install: true        # Home Assistant may start the update
   auto_install: false        # true: install new releases without being asked
   # include_prereleases: false
-  # repository: cslehel/home-assistant-pc-link
+  # repository: cslehel/home-assistant-pc-mole
   # github_token: ...        # only for a private repository
   # require_signature: true  # never install an unsigned update
   # trusted_signers: ["0123...ABCD"]   # only these signing certificates (thumbprints)
 ```
 
 The PC asks GitHub for the latest release of `repository`, downloads its
-`PCLink-<version>-windows-x64.zip` (a download that stalls or drops is tried
-again by itself, up to five times, going on where it stopped; the *PC Link
+`pcmole-<version>-windows-x64.zip` (a download that stalls or drops is tried
+again by itself, up to five times, going on where it stopped; the *PC Mole
 update* entity's `retry` attribute says so meanwhile), checks it against the
 SHA-256 GitHub publishes for the file, unpacks it into the administrators-only data folder,
 checks that the package is the announced version and newer than the installed
@@ -256,20 +268,20 @@ installed automatically. Only the standalone build can replace itself; see
 [SECURITY.md](SECURITY.md#self-update) for what is trusted.
 
 If the new version does not start, the installer puts the previous one back
-(see *Upgrading* above). The *PC Link update* entity then shows the failure
+(see *Upgrading* above). The *PC Mole update* entity then shows the failure
 (`error`, and `last_install` with `rolled_back`), and that version is not
 installed again automatically; pressing *Install* tries it once more. An
 installer that never reports back counts as failed after 20 minutes.
 
 **Signatures.** If the installed copy is code-signed, an update is only
 installed when its executables and installer script are signed by the same
-publisher and its signed catalog (`pclink.cat`) lists exactly the files that
+publisher and its signed catalog (`pcmole.cat`) lists exactly the files that
 were downloaded; nothing needs to
 be configured for that. Who the publisher is, is written down at the first
 start (`signer.json`); anything that cannot be read during the check is a
 refusal. An unsigned copy accepts unsigned updates unless
 `require_signature: true`. When an update is refused, the reason is in the
-*PC Link update* entity's attributes (`error` and `signature`) and in the
+*PC Mole update* entity's attributes (`error` and `signature`) and in the
 service log; install that version by hand with its
 `install.cmd` if you trust it. Details:
 [SECURITY.md](SECURITY.md#code-signature-of-an-update).
@@ -281,7 +293,7 @@ Config and database are preserved either way.
 ## Antivirus
 See [ANTIVIRUS.md](ANTIVIRUS.md). If your antivirus flags the program, run
 `defender-exclusion.ps1` from the zip as administrator, or add an exclusion
-for `C:\Program Files\PCLink` in your antivirus product. For a Python install
+for `C:\Program Files\PC Mole` in your antivirus product. For a Python install
 the script also excludes the `python` found first on `PATH`, but only when
 its folder can be changed by administrators alone; otherwise it warns and
 leaves it out (an exclusion for a Python in a user's profile would cover

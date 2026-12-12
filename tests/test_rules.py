@@ -2,10 +2,10 @@ from datetime import datetime
 
 import yaml
 
-from pclink.config import Config
-from pclink.models import Activity
-from pclink.rules import RuleEngine, focus_allows, rule_matches
-from pclink.store import Store
+from pcmole.config import Config
+from pcmole.models import Activity
+from pcmole.rules import RuleEngine, focus_allows, rule_matches
+from pcmole.store import Store
 
 YAML = """
 time_limits:

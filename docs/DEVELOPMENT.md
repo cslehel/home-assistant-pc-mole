@@ -13,7 +13,7 @@ in-memory fakes on Linux/macOS as well.
 
 ## Home Assistant integration
 
-The integration lives in `custom_components/pclink/` and is tested with
+The integration lives in `custom_components/pcmole/` and is tested with
 Home Assistant's own test harness
 ([pytest-homeassistant-custom-component](https://github.com/MatthewFlamm/pytest-homeassistant-custom-component)).
 Home Assistant releases monthly and each release pins its Python version, so
@@ -91,7 +91,7 @@ something shows up within a week even without code changes. It also runs
 
 ## Regenerating the integration's translations
 
-`custom_components/pclink/strings.json` and `translations/en.json` are
+`custom_components/pcmole/strings.json` and `translations/en.json` are
 generated from `scripts/gen_ha_strings.py`, which also checks that every
 field in `services.yaml` has a translation:
 
@@ -100,13 +100,13 @@ python scripts/gen_ha_strings.py .
 ```
 
 The device-trigger types and their labels are taken from `USER_TRIGGERS` /
-`PC_TRIGGERS` in `pclink/entities.py`; the script also rewrites the two lists
-in `custom_components/pclink/const.py` when they differ. Run it after adding
+`PC_TRIGGERS` in `pcmole/entities.py`; the script also rewrites the two lists
+in `custom_components/pcmole/const.py` when they differ. Run it after adding
 an event there.
 
 ## Keeping the example config in sync
 
-`config.example.yaml` is embedded in `pclink/example_config.py` for the
+`config.example.yaml` is embedded in `pcmole/example_config.py` for the
 `init-config` command; after editing it run:
 
 ```bash
@@ -136,9 +136,9 @@ repository or from PyPI. Put the certificate secrets
 (`SIGN_PFX_BASE64` / `SIGN_PFX_PASSWORD`) in that environment and give it
 required reviewers. With them configured the job signs both executables
 and the PowerShell scripts (`install.ps1`, `uninstall.ps1`,
-`defender-exclusion.ps1`), and then makes and signs `pclink.cat`, a catalog
+`defender-exclusion.ps1`), and then makes and signs `pcmole.cat`, a catalog
 of every file in the package (`New-FileCatalog`). The self-update of a signed
-copy needs all of it (`pclink/codesign.py`: both executables, `install.ps1`
+copy needs all of it (`pcmole/codesign.py`: both executables, `install.ps1`
 and the catalog), so a signed build made any other way must do the same:
 sign the executables and `install.ps1`, create the catalog last, over the
 finished package folder, sign it, and do not change any file afterwards
@@ -149,34 +149,41 @@ To build locally on Windows:
 ```powershell
 pip install -r packaging/requirements-build.txt
 python packaging/make_icon.py
-pyinstaller --noconfirm --clean packaging/pclink.spec
-dist\pclink\pclink.exe selftest
+pyinstaller --noconfirm --clean packaging/pcmole.spec
+dist\pcmole\pcmole.exe selftest
 ```
 
 Then copy `install.ps1`, `install.cmd`, `uninstall.ps1`, `uninstall.cmd`,
 `README-FIRST.txt` and `defender-exclusion.ps1` from `packaging/`, plus
-`config.example.yaml` and `LICENSE`, into `dist\pclink`, and zip that folder
-as `PCLink\` inside `PCLink-<version>-windows-x64.zip` - the name and layout
+`config.example.yaml` and `LICENSE`, into `dist\pcmole`, and zip that folder
+as `pcmole\` inside `pcmole-<version>-windows-x64.zip` - the name and layout
 the self-update looks for in a release. The spec bundles `tzdata` (the time
 zone database for `time_limits.time_zone`).
+
+The release workflow attaches the package a second time, as
+`PCLink-<version>-windows-x64.zip` with a `PCLink\` folder and a `pclink.exe`
+(a copy of `pcmole.exe`) in it: that is what the updater of PC Link - the
+name before 0.7.0 - looks for, and `install.ps1` takes such an installation
+over. The step can go from `release.yml`, and the takeover from `install.ps1`,
+once no PC Link is left to update.
 
 ## Icons
 
 `packaging/make_icon.py` draws the icon (a monitor showing a clock on a green
 tile) with the standard library only. Without arguments it writes
-`packaging/pclink.ico` for the executables (16 to 256 px; generated at build
+`packaging/pcmole.ico` for the executables (16 to 256 px; generated at build
 time, not committed). The integration's brand images are committed; regenerate
 them after changing the drawing:
 
 ```bash
-python packaging/make_icon.py --brand custom_components/pclink/brand
+python packaging/make_icon.py --brand custom_components/pcmole/brand
 ```
 
-`packaging/entry_pclink.py` and `packaging/entry_agent.py` are the entry
+`packaging/entry_pcmole.py` and `packaging/entry_agent.py` are the entry
 scripts; PyInstaller runs entry scripts as top-level code, so they must use
-absolute imports. In the build, `pclink.runtime.is_frozen()` is true: the
-service registers `pclink.exe service` as its binary and starts agents as
-`pclink-agent.exe`.
+absolute imports. In the build, `pcmole.runtime.is_frozen()` is true: the
+service registers `pcmole.exe service` as its binary and starts agents as
+`pcmole-agent.exe`.
 
 ## Tests worth knowing about
 
@@ -212,14 +219,14 @@ service registers `pclink.exe service` as its binary and starts agents as
 ## Testing on a real PC from the user's side
 
 [`tools/usersim`](../tools/usersim/README.md) is a user simulator: a portable
-`pclink-usersim.exe` that runs in the session of a test account (a child's in
+`pcmole-usersim.exe` that runs in the session of a test account (a child's in
 parental mode, an employee's in workplace mode). Over HTTP it uses programs
 (stand-ins of any name) and websites, goes idle, plays sound, locks the screen
 and tampers with the agent. Meanwhile it records what the user experiences:
 programs and tabs closed, notifications, message boxes, lock and log off.
 Scenarios such as `smoke`, `blocked_app`, `time_up`, `measure`, `security` and
-`workplace_privacy` compare that with PC Link's API. It is reached through the
-API's relay (`pclink/usersim_relay.py`, the *User simulator relay* switch) or
+`workplace_privacy` compare that with PC Mole's API. It is reached through the
+API's relay (`pcmole/usersim_relay.py`, the *User simulator relay* switch) or
 directly with `--lan`. Build it with
 `venv\Scripts\python.exe tools\usersim\build.py`. `tests/test_usersim.py`
 covers its pure parts and its HTTP server on any OS, and
@@ -228,14 +235,14 @@ simulator trusts without a token).
 
 ## Releasing
 
-1. Bump the version in `pclink/__init__.py`, `pyproject.toml` and
-   `custom_components/pclink/manifest.json` together, and add a section for it
+1. Bump the version in `pcmole/__init__.py`, `pyproject.toml` and
+   `custom_components/pcmole/manifest.json` together, and add a section for it
    to `CHANGELOG.md` (the tests fail when the three numbers differ or the
    section is missing). Merge to `main`.
 2. Publish, in any of these ways:
    - GitHub: **Actions** tab, **Release** workflow, **Run workflow** on `main`.
      It creates the tag `vX.Y.Z` itself.
-   - Push a tag: `git tag -a vX.Y.Z -m "PC Link X.Y.Z" && git push origin vX.Y.Z`.
+   - Push a tag: `git tag -a vX.Y.Z -m "PC Mole X.Y.Z" && git push origin vX.Y.Z`.
    - Create the release by hand on GitHub with a new `vX.Y.Z` tag; the
      workflow then attaches the zip to it.
 

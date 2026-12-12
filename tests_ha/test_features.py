@@ -11,9 +11,9 @@ from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.pclink.const import DOMAIN
-from custom_components.pclink.diagnostics import async_get_config_entry_diagnostics
-from custom_components.pclink.rollup import peer_usage
+from custom_components.pcmole.const import DOMAIN
+from custom_components.pcmole.diagnostics import async_get_config_entry_diagnostics
+from custom_components.pcmole.rollup import peer_usage
 
 from conftest import make_catalog
 from test_rollup import add_pc, rollup_device, settle, several_pcs
@@ -30,12 +30,12 @@ async def setup_entry(hass: HomeAssistant, entry_data) -> MockConfigEntry:
 
 
 def _user(key: str, platform: str, name: str, **spec) -> dict:
-    return {"unique_id": f"pclink_testpc_user_kevin_{key}", "key": f"user_kevin_{key}", "platform": platform,
+    return {"unique_id": f"pcmole_testpc_user_kevin_{key}", "key": f"user_kevin_{key}", "platform": platform,
             "name": f"kevin {name}", "source": "user", "user": "kevin", **spec}
 
 
 def _pc(key: str, platform: str, name: str, **spec) -> dict:
-    return {"unique_id": f"pclink_testpc_{key}", "key": key, "platform": platform, "name": name, "source": "pc", **spec}
+    return {"unique_id": f"pcmole_testpc_{key}", "key": key, "platform": platform, "name": name, "source": "pc", **spec}
 
 
 # -- F2: profiles ----------------------------------------------------------------------------------
@@ -235,7 +235,7 @@ async def test_new_event_types_from_the_catalog_are_offered_as_triggers(hass: Ho
     triggers = await async_get_device_automations(hass, DeviceAutomationType.TRIGGER, device.id)
     kinds = {(t["type"], t.get("subtype")) for t in triggers if t["domain"] == DOMAIN}
     assert {("time_requested", "kevin"), ("event_of_the_future", "kevin"), ("degraded", None)} <= kinds
-    events = async_capture_events(hass, "pclink_event")
+    events = async_capture_events(hass, "pcmole_event")
     client.ws.push({"type": "event", "ts": 1.0, "user": "kevin", "event": "time_requested", "minutes": 30})
     await hass.async_block_till_done()
     assert events[-1].data["event"] == "time_requested" and events[-1].data["minutes"] == 30 and events[-1].data["user"] == "kevin"
@@ -243,25 +243,25 @@ async def test_new_event_types_from_the_catalog_are_offered_as_triggers(hass: Ho
 
 # -- the everyday token and the admin token --------------------------------------------------------
 async def test_client_maps_a_403_to_a_clear_refusal_not_to_an_auth_error() -> None:
-    from custom_components.pclink.api import PclinkAdminRequiredError, PclinkAuthError, PclinkClient, PclinkCommandError
+    from custom_components.pcmole.api import PcmoleAdminRequiredError, PcmoleAuthError, PcmoleClient, PcmoleCommandError
     from test_fixes import _Response, _Session
 
     session = _Session({"/api/command": _Response(403, b'{"ok": false, "error": "admin token required (api.admin_token)"}'),
                         "/api/auth": _Response(200, b'{"ok": true, "writable": true, "admin": false, "config_edit": false}'),
                         "/api/config": _Response(403, b'{"error": "admin token required (api.admin_token)"}')})
-    client = PclinkClient(session, "192.168.1.50", 47392, "everyday")  # type: ignore[arg-type]
-    with pytest.raises(PclinkAdminRequiredError, match="api.admin_token") as err:
+    client = PcmoleClient(session, "192.168.1.50", 47392, "everyday")  # type: ignore[arg-type]
+    with pytest.raises(PcmoleAdminRequiredError, match="api.admin_token") as err:
         await client.command({"action": "reload"})
-    assert isinstance(err.value, PclinkCommandError) and not isinstance(err.value, PclinkAuthError)
+    assert isinstance(err.value, PcmoleCommandError) and not isinstance(err.value, PcmoleAuthError)
     # the everyday token is a valid token for the config flow and for reauth
     assert await client.check_write_auth() == {"writable": True, "admin": False, "config_edit": False}
     # another 403 (something switched off on the PC) carries the PC's own words
     session.answers["/api/command"] = _Response(403, b'{"error": "config editing disabled (api.allow_config_edit)"}')
-    with pytest.raises(PclinkCommandError, match="config editing disabled"):
+    with pytest.raises(PcmoleCommandError, match="config editing disabled"):
         await client.command({"action": "reload"})
     # a refusal inside a 200 answer (the WebSocket's wording) is recognised as well
     session.answers["/api/command"] = _Response(200, b'{"ok": false, "error": "admin token required (api.admin_token)"}')
-    with pytest.raises(PclinkAdminRequiredError):
+    with pytest.raises(PcmoleAdminRequiredError):
         await client.command({"action": "reload"})
     # an old service: no /api/auth, and its config probe answering 403 says nothing against the token
     del session.answers["/api/auth"]
@@ -273,7 +273,7 @@ async def test_admin_commands_with_the_everyday_token(hass: HomeAssistant, fake_
     from homeassistant.components.update import UpdateEntityFeature
     from homeassistant.exceptions import HomeAssistantError
 
-    from custom_components.pclink.api import PclinkAdminRequiredError
+    from custom_components.pcmole.api import PcmoleAdminRequiredError
     from test_update_wake import UPDATE
 
     entry = await setup_entry(hass, entry_data)
@@ -283,13 +283,13 @@ async def test_admin_commands_with_the_everyday_token(hass: HomeAssistant, fake_
     assert device.configuration_url == "http://192.168.1.50:47392"       # the PC's page asks for the token itself
     catalog = make_catalog()
     catalog["entities"] += [dict(UPDATE), _pc("reload_config", "button", "Reload configuration", category="config", command="reload_config")]
-    pc = {**client.pc_state, "pclink_installed_version": "0.3.0", "pclink_latest_version": "0.4.0", "pclink_update_in_progress": False}
+    pc = {**client.pc_state, "pcmole_installed_version": "0.3.0", "pcmole_latest_version": "0.4.0", "pcmole_update_in_progress": False}
     client.ws.push({"type": "entities", **catalog})
     client.ws.push({"type": "state", "pc": pc, "users": client.user_state})
     await hass.async_block_till_done()
 
     def features() -> UpdateEntityFeature:
-        return UpdateEntityFeature(hass.states.get("update.testpc_pc_link_update").attributes["supported_features"])
+        return UpdateEntityFeature(hass.states.get("update.testpc_pc_mole_update").attributes["supported_features"])
 
     assert coordinator.admin is None and UpdateEntityFeature.INSTALL in features()      # an older PC never says: offered as before
     client.ws.push({"type": "hello", "writable": True, "admin": True, "status": client.health_doc})
@@ -298,10 +298,10 @@ async def test_admin_commands_with_the_everyday_token(hass: HomeAssistant, fake_
     client.ws.push({"type": "hello", "writable": True, "admin": False, "status": client.health_doc})
     await hass.async_block_till_done()
     assert coordinator.admin is False and UpdateEntityFeature.INSTALL not in features()
-    assert hass.states.get("update.testpc_pc_link_update").state == "on"                 # the update is still shown
+    assert hass.states.get("update.testpc_pc_mole_update").state == "on"                 # the update is still shown
 
     async def refused(data):
-        raise PclinkAdminRequiredError("admin token required (api.admin_token)")
+        raise PcmoleAdminRequiredError("admin token required (api.admin_token)")
 
     with patch.object(client, "command", refused):
         with pytest.raises(HomeAssistantError, match=r"admin token \(api\.admin_token\)"):
@@ -309,7 +309,7 @@ async def test_admin_commands_with_the_everyday_token(hass: HomeAssistant, fake_
         with pytest.raises(HomeAssistantError, match=r"admin token \(api\.admin_token\)"):
             await hass.services.async_call(DOMAIN, "reload_config", {}, blocking=True)
         with pytest.raises(HomeAssistantError, match=r"admin token \(api\.admin_token\)"):
-            await coordinator.live["pclink_update"].async_install(None, False)
+            await coordinator.live["pcmole_update"].async_install(None, False)
     await hass.async_block_till_done()
     # a valid token that may not do one thing is no reason to ask for another
     assert not [f for f in hass.config_entries.flow.async_progress() if f["context"]["source"] == config_entries.SOURCE_REAUTH]

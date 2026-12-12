@@ -15,12 +15,12 @@ import time
 
 import pytest
 
-import pclink.api as api_mod
-from pclink import codesign, hardening
-from pclink import updater as up
-from pclink.api import ApiServer, AuthThrottle, address_bucket, is_admin_command, listen_plan
-from pclink.config import ApiConfig, UpdatesConfig
-from pclink.webui import SETUP_PAGE
+import pcmole.api as api_mod
+from pcmole import codesign, hardening
+from pcmole import updater as up
+from pcmole.api import ApiServer, AuthThrottle, address_bucket, is_admin_command, listen_plan
+from pcmole.config import ApiConfig, UpdatesConfig
+from pcmole.webui import SETUP_PAGE
 
 from .test_api import FakeBackend, WsClient, call
 
@@ -123,21 +123,21 @@ def fake_windows(monkeypatch):
 
 def test_first_securing_moves_foreign_entries_into_quarantine(tmp_path, fake_windows):
     owners, _restricted, calls = fake_windows
-    folder = tmp_path / "PCLink"
+    folder = tmp_path / "PC Mole"
     (folder / "logs").mkdir(parents=True)
     (folder / "config.yaml").write_text("commands: {evil: calc}")
-    (folder / "pclink.db").write_text("db")
+    (folder / "pcmole.db").write_text("db")
     (folder / "mine.txt").write_text("written by an administrator")
     (folder / "logs" / "planted.log").write_text("x")
     (folder / "theirs").mkdir()
     (folder / "theirs" / "inside.txt").write_text("x")
-    owners.update({"config.yaml": "S-1-5-21-1-2-3-1001", "pclink.db": "?", "planted.log": "S-1-5-21-1-2-3-1001",
+    owners.update({"config.yaml": "S-1-5-21-1-2-3-1001", "pcmole.db": "?", "planted.log": "S-1-5-21-1-2-3-1001",
                    "theirs": "S-1-5-21-1-2-3-1001"})
     assert hardening.secure_data_dir(str(folder)) is True
     quarantine = [p for p in folder.iterdir() if p.name.startswith(hardening.QUARANTINE_PREFIX)]
     assert len(quarantine) == 1
     q = quarantine[0]
-    assert (q / "config.yaml").exists() and (q / "pclink.db").exists() and (q / "logs" / "planted.log").exists()
+    assert (q / "config.yaml").exists() and (q / "pcmole.db").exists() and (q / "logs" / "planted.log").exists()
     assert (q / "theirs" / "inside.txt").exists()                   # a foreign folder goes as a whole
     assert not (folder / "config.yaml").exists() and not (folder / "theirs").exists()
     assert (folder / "mine.txt").exists() and (folder / "logs").is_dir()
@@ -149,7 +149,7 @@ def test_first_securing_moves_foreign_entries_into_quarantine(tmp_path, fake_win
 def test_a_folder_restricted_already_keeps_its_entries(tmp_path, fake_windows):
     owners, restricted, _calls = fake_windows
     restricted[0] = True
-    folder = tmp_path / "PCLink"
+    folder = tmp_path / "PC Mole"
     folder.mkdir()
     (folder / "config.yaml").write_text("x")
     owners["config.yaml"] = "S-1-5-21-1-2-3-1001"      # an administrator's own account, say
@@ -160,7 +160,7 @@ def test_a_folder_restricted_already_keeps_its_entries(tmp_path, fake_windows):
 
 def test_what_cannot_be_moved_aside_is_a_refusal(tmp_path, fake_windows, monkeypatch):
     owners, _restricted, _calls = fake_windows
-    folder = tmp_path / "PCLink"
+    folder = tmp_path / "PC Mole"
     folder.mkdir()
     (folder / "config.yaml").write_text("x")
     owners["config.yaml"] = "S-1-5-21-1-2-3-1001"
@@ -176,7 +176,7 @@ def test_what_cannot_be_moved_aside_is_a_refusal(tmp_path, fake_windows, monkeyp
 
 def test_without_pywin32_an_unrestricted_folder_with_content_is_refused(tmp_path, fake_windows, monkeypatch):
     monkeypatch.setattr(hardening, "_owner_sid", lambda item: None)
-    folder = tmp_path / "PCLink"
+    folder = tmp_path / "PC Mole"
     folder.mkdir()
     assert hardening.secure_data_dir(str(folder)) is True          # empty: nothing to judge
     (folder / "config.yaml").write_text("x")
@@ -184,18 +184,18 @@ def test_without_pywin32_an_unrestricted_folder_with_content_is_refused(tmp_path
 
 
 def test_hard_links_and_quarantines_on_a_first_securing(tmp_path, fake_windows):
-    folder = tmp_path / "PCLink"
+    folder = tmp_path / "PC Mole"
     folder.mkdir()
     outside = tmp_path / "system-file.txt"
     outside.write_text("not ours")
     try:
-        os.link(outside, folder / "pclink.db")
+        os.link(outside, folder / "pcmole.db")
     except OSError:
         pytest.skip("no hard links here")
     (folder / "quarantine-20260101-000000").mkdir()               # an earlier one is left alone
     assert hardening.secure_data_dir(str(folder)) is True
     moved = [p for p in folder.iterdir() if p.name.startswith(hardening.QUARANTINE_PREFIX) and any(p.iterdir())]
-    assert len(moved) == 1 and (moved[0] / "pclink.db").exists() and not (folder / "pclink.db").exists()
+    assert len(moved) == 1 and (moved[0] / "pcmole.db").exists() and not (folder / "pcmole.db").exists()
 
 
 @pytest.mark.skipif(not WINDOWS, reason="real ACLs")
@@ -288,7 +288,7 @@ def test_no_ipv6_does_not_stop_the_api(monkeypatch):
 def test_setup_page_keeps_the_token_in_session_storage_and_can_forget_it():
     assert "sessionStorage" in SETUP_PAGE
     assert not re.search(r"localStorage\.(getItem|setItem)", SETUP_PAGE)
-    assert 'localStorage.removeItem("pclink_token")' in SETUP_PAGE      # what an earlier version left is cleared
+    assert 'localStorage.removeItem("pcmole_token")' in SETUP_PAGE      # what an earlier version left is cleared
     assert 'id="forgetTok"' in SETUP_PAGE and '$("forgetTok").onclick' in SETUP_PAGE
 
 
@@ -460,7 +460,7 @@ def test_the_download_gives_up_after_its_deadline(tmp_path, monkeypatch):
     data = os.urandom(100 * 1024)
     monkeypatch.setattr(up, "_open", lambda url, accept, token=None: Drip(data, clock))
     upd = up.SelfUpdate(UpdatesConfig(), str(tmp_path / "update"), installed="0.3.0", can_install=True)
-    asset = {"browser_download_url": "https://github.com/o/r/releases/download/v0.4.0/PCLink.zip", "size": len(data),
+    asset = {"browser_download_url": "https://github.com/o/r/releases/download/v0.4.0/pcmole.zip", "size": len(data),
              "digest": "sha256:" + "0" * 64}
     with pytest.raises(TimeoutError):
         upd._download(asset, str(tmp_path / "download.zip"))

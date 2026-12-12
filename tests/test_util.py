@@ -1,6 +1,6 @@
 import pytest
 
-from pclink.util import (domain_from_url, human_minutes, parse_hhmm, parse_windows,
+from pcmole.util import (domain_from_url, human_minutes, parse_hhmm, parse_windows,
                          registrable_domain, slugify, window_status)
 
 
@@ -100,7 +100,7 @@ def test_human_minutes():
 
 
 def test_parse_windows_split_keeps_the_after_midnight_part_for_the_next_day():
-    from pclink.util import parse_windows_split
+    from pcmole.util import parse_windows_split
     assert parse_windows_split("16:00-01:00") == ([(960, 1440)], [(0, 60)])
     assert parse_windows_split("07:00-21:00") == ([(420, 1260)], [])
     assert parse_windows_split(["07:00-08:00", "22:00-02:00"]) == ([(420, 480), (1320, 1440)], [(0, 120)])

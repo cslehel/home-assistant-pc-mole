@@ -3,8 +3,8 @@ requires = ["setuptools>=64", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "home-assistant-pc-link"
-version = "0.6.7"
+name = "home-assistant-pc-mole"
+version = "0.7.0"
 description = "Windows service + Home Assistant integration that bridge a (multiseat) PC to Home Assistant: per-user screen-time limits (daily/weekly/bedtime/per-app), presence detection, login blocking, telemetry, hardware sensors, power control, activity tracking, device triggers and a local API."
 readme = "README.md"
 requires-python = ">=3.9"
@@ -20,13 +20,13 @@ nowplaying = ["winsdk>=1.0"]
 dev = ["pytest>=7.4"]
 
 [project.scripts]
-pclink = "pclink.__main__:main"
+pcmole = "pcmole.__main__:main"
 
 [tool.setuptools]
-packages = ["pclink", "pclink.agent"]
+packages = ["pcmole", "pcmole.agent"]
 
 [tool.setuptools.package-data]
-pclink = ["../config.example.yaml"]
+pcmole = ["../config.example.yaml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

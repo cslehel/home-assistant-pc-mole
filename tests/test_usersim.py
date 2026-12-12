@@ -1,7 +1,7 @@
-"""The PC Link user simulator (tools/usersim): its pure helpers and its HTTP server, on any OS.
+"""The PC Mole user simulator (tools/usersim): its pure helpers and its HTTP server, on any OS.
 
 The Windows side (windows, input, screenshots, stand-in programs) is exercised by running it
-(``usersim.py selftest --window``, and the ``smoke`` scenario against a real PC Link)."""
+(``usersim.py selftest --window``, and the ``smoke`` scenario against a real PC Mole)."""
 from __future__ import annotations
 
 import importlib.util
@@ -74,7 +74,7 @@ def test_check_url():
 
 
 def test_exit_meaning():
-    assert "PC Link" in usersim.exit_meaning(15)
+    assert "PC Mole" in usersim.exit_meaning(15)
     assert "normally" in usersim.exit_meaning(0)
     assert usersim.exit_meaning(None) == "still running"
     assert "0xC000013A" in usersim.exit_meaning(0xC000013A)
@@ -142,7 +142,7 @@ def test_event_log_persists_and_waits(tmp_path):
 
     def later():
         time.sleep(0.2)
-        log.add("notification", title="PC Link", text="5 minutes left")
+        log.add("notification", title="PC Mole", text="5 minutes left")
 
     threading.Thread(target=later).start()
     hits = log.wait(2, {"kind": "notification", "text~": "minutes"}, timeout=5)
@@ -160,8 +160,8 @@ def test_event_log_persists_and_waits(tmp_path):
     third.close()
 
 
-def test_input_as_pclink_closes_a_window_is_not_taken_for_a_person(tmp_path):
-    """ALIEN-17-R4: PC Link's Ctrl+W on a blocked site was reported as somebody using the PC."""
+def test_input_as_pcmole_closes_a_window_is_not_taken_for_a_person(tmp_path):
+    """ALIEN-17-R4: PC Mole's Ctrl+W on a blocked site was reported as somebody using the PC."""
     log = usersim.EventLog(str(tmp_path / "events.jsonl"))
     seq0, now = log.seq, time.time()
     log.add("human_input", count=1, first_t=now - 0.2, last_t=now - 0.1)   # the agent's Ctrl+W
@@ -171,14 +171,14 @@ def test_input_as_pclink_closes_a_window_is_not_taken_for_a_person(tmp_path):
     notes = []
     run = type("Run", (), {"note": staticmethod(notes.append)})()
     holder = type("Sim", (), {"events": log})()
-    humans = usersim.Simulator._humans_besides_pclink(holder, seq0, run)
+    humans = usersim.Simulator._humans_besides_pcmole(holder, seq0, run)
     assert [e["count"] for e in humans] == [3]
     assert len(notes) == 1 and "chrome.exe" in notes[0] and "Ctrl+W" in notes[0]
     log.close()
 
 
-def test_no_new_message_within_pclinks_30_seconds_is_not_a_warning(tmp_path):
-    """PC Link shows the same rule's message at most every 30 s: a site opened again right after
+def test_no_new_message_within_pcmoles_30_seconds_is_not_a_warning(tmp_path):
+    """PC Mole shows the same rule's message at most every 30 s: a site opened again right after
     gets closed without one (ALIEN-17-R4: 3 of 4 runs in a row warned)."""
     log = usersim.EventLog(str(tmp_path / "events.jsonl"))
     log.add("notification", title="TikTok: not allowed now", text="tiktok.com is not allowed.")
@@ -254,8 +254,8 @@ def test_counters_and_expectations():
 
 
 def test_redact_and_brief():
-    assert usersim.redact({"pclink_token": "abc", "pin": "1234", "name": "x", "token": ""}) == {
-        "pclink_token": "***", "pin": "***", "name": "x", "token": ""}
+    assert usersim.redact({"pcmole_token": "abc", "pin": "1234", "name": "x", "token": ""}) == {
+        "pcmole_token": "***", "pin": "***", "name": "x", "token": ""}
     assert usersim.brief({"ok": True, "id": "f1", "other": 1}) == "ok=True, id='f1'"
     assert usersim.as_list("a, b,,c") == ["a", "b", "c"]
     assert usersim.as_list(None, ["x"]) == ["x"]
@@ -289,9 +289,9 @@ def test_tone_wav():
 
 def test_toast_text_and_filetime():
     payload = ('<toast bannerOnly="true"><visual><binding template="ToastImageAndText02"><image id="1" src="x.png"/>'
-               '<text id="1">PC Link</text><text id="2">5 minutes left</text></binding></visual></toast>').encode()
-    assert usersim.toast_text(payload) == ["PC Link", "5 minutes left"]
-    assert usersim.toast_text(b"\xef\xbb\xbf" + payload) == ["PC Link", "5 minutes left"]
+               '<text id="1">PC Mole</text><text id="2">5 minutes left</text></binding></visual></toast>').encode()
+    assert usersim.toast_text(payload) == ["PC Mole", "5 minutes left"]
+    assert usersim.toast_text(b"\xef\xbb\xbf" + payload) == ["PC Mole", "5 minutes left"]
     assert usersim.toast_text("not xml") == []
     assert usersim.toast_text(None) == []
     assert abs(usersim.filetime_to_epoch(134408352407387517) - 1796361640.7) < 1
@@ -311,13 +311,13 @@ def test_notification_watcher_reads_new_toasts(tmp_path):
     con.commit()
     watcher = usersim.NotificationWatcher(str(db))
     assert watcher.poll() == []    # what was there before is not news
-    con.execute("INSERT INTO Notification VALUES (2, 101, 1, 'toast', '<toast><text>PC Link</text><text>Time is up"
+    con.execute("INSERT INTO Notification VALUES (2, 101, 1, 'toast', '<toast><text>PC Mole</text><text>Time is up"
                 "</text></toast>', 134408352407387517)")
     con.execute("INSERT INTO Notification VALUES (3, 102, 2, 'badge', '<badge/>', 0)")
     con.execute("DELETE FROM Notification WHERE Id = 100")
     con.commit()
     new = watcher.poll()
-    assert [(n["id"], n["title"], n["text"], n["tray_balloon"]) for n in new] == [(101, "PC Link", "Time is up", True)]
+    assert [(n["id"], n["title"], n["text"], n["tray_balloon"]) for n in new] == [(101, "PC Mole", "Time is up", True)]
     con.execute("INSERT INTO Notification VALUES (4, 99, 2, 'toast', '<toast><text>a lower id</text></toast>', 0)")
     con.commit()
     assert [n["title"] for n in watcher.poll()] == ["a lower id"]   # ids are not assumed to grow
@@ -390,14 +390,14 @@ class _FakeSim:
     def __init__(self):
         self.calls = []
         self.scenarios = {}
-        self.pclink = self
+        self.pcmole = self
 
     def do(self, name, params):
         self.calls.append((name, dict(params)))
         return {"ok": True, "action": name, "params": params}
 
     def request(self, method, path, body=None):
-        self.calls.append(("pclink", method, path, body))
+        self.calls.append(("pcmole", method, path, body))
         return 200, {"ok": True, "path": path}
 
 
@@ -451,8 +451,8 @@ def test_server_routes(server):
     assert sim.calls[-1] == ("scenario", {"name": "smoke", "wait": True})
     _call(url + "/scenario?id=s1")
     assert sim.calls[-1] == ("scenario_result", {"id": "s1"})
-    status, body = _call(url + "/pclink/api/users?n=5")
-    assert status == 200 and body["status"] == 200 and sim.calls[-1] == ("pclink", "GET", "/api/users?n=5", None)
+    status, body = _call(url + "/pcmole/api/users?n=5")
+    assert status == 200 and body["status"] == 200 and sim.calls[-1] == ("pcmole", "GET", "/api/users?n=5", None)
     assert _call(url + "/do", "POST", {})[0] == 400
     assert _call(url + "/nothing")[0] == 404
 
@@ -487,7 +487,7 @@ def test_cli_without_windows_says_so(monkeypatch, capsys):
     assert usersim.main(["nonsense"]) == 2
 
 
-# -- PC Link's relay ------------------------------------------------------------------------
+# -- PC Mole's relay ------------------------------------------------------------------------
 def test_tcp_owner_and_relay_url():
     rows = [("127.0.0.1", 47400, "127.0.0.1", 50123, 900), ("127.0.0.1", 50123, "127.0.0.1", 47400, 5996)]
     assert usersim.tcp_owner(rows, ("127.0.0.1", 50123), ("127.0.0.1", 47400)) == 5996

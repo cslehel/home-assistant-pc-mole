@@ -1,7 +1,7 @@
 import json
 
-from pclink.config import Config
-from pclink.entities import EntityFactory
+from pcmole.config import Config
+from pcmole.entities import EntityFactory
 
 
 def make_factory():
@@ -24,9 +24,9 @@ def test_pc_entities_have_unique_ids_and_valid_specs():
     ids = [e.unique_id for e in ents]
     assert len(ids) == len(set(ids))  # unique
     for e in ents:
-        assert e.unique_id == f"pclink_testpc_{e.object_id}"
+        assert e.unique_id == f"pcmole_testpc_{e.object_id}"
         json.dumps(e.catalog_entry())  # serialisable
-    assert f.device_block()["identifiers"] == ["pclink_testpc"]
+    assert f.device_block()["identifiers"] == ["pcmole_testpc"]
     # shutdown/reboot buttons present
     objs = {e.object_id for e in ents}
     assert {"shutdown", "reboot", "cpu_percent", "memory_percent", "disk_c_percent", "gpu_load", "battery"} <= objs
@@ -119,10 +119,10 @@ def test_pc_catalog_entries_are_transport_neutral():
     assert "online" not in keys  # the availability-based power sensor is gone
     for e in entries:
         assert e["source"] == "pc" and e["platform"] in CATALOG_PLATFORMS
-        assert e["unique_id"].startswith("pclink_testpc_")
+        assert e["unique_id"].startswith("pcmole_testpc_")
         assert "topic" not in json.dumps(e) and "template" not in json.dumps(e)
     cpu = next(e for e in entries if e["key"] == "cpu_percent")
-    assert cpu == {"unique_id": "pclink_testpc_cpu_percent", "key": "cpu_percent", "platform": "sensor",
+    assert cpu == {"unique_id": "pcmole_testpc_cpu_percent", "key": "cpu_percent", "platform": "sensor",
                    "name": "CPU usage", "value": "cpu_percent", "unit": "%", "state_class": "measurement",
                    "icon": "mdi:cpu-64-bit", "enabled": True, "precision": 0, "source": "pc"}
     off = next(e for e in entries if e["key"] == "cpu_frequency")
@@ -131,9 +131,9 @@ def test_pc_catalog_entries_are_transport_neutral():
     assert switch["platform"] == "switch" and switch["command"] == "time_limits_enabled" and switch["category"] == "config"
     button = next(e for e in entries if e["key"] == "reboot")
     assert button["platform"] == "button" and button["device_class"] == "restart" and "value" not in button
-    mode = next(e for e in entries if e["key"] == "pclink_mode")   # off until enabled: it can end parental control
+    mode = next(e for e in entries if e["key"] == "pcmole_mode")   # off until enabled: it can end parental control
     assert (mode["platform"], mode["value"], mode["command"], mode["options"], mode["enabled"], mode["category"]) == (
-        "select", "mode", "pclink_mode", ["parental", "workplace"], False, "config")
+        "select", "mode", "pcmole_mode", ["parental", "workplace"], False, "config")
 
 
 def test_user_catalog_entries_carry_user_and_commands():

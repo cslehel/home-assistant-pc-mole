@@ -7,12 +7,12 @@ from datetime import date, datetime, timedelta
 import pytest
 import yaml
 
-from pclink import util
-from pclink.config import Config, ConfigError, FleetConfig, TimeRequestsConfig
-from pclink.fleet import FleetTracker
-from pclink.store import Store
-from pclink.timekeeper import TimeKeeper
-from pclink.util import local_iana_zone, windows_cover, windows_zone_to_iana
+from pcmole import util
+from pcmole.config import Config, ConfigError, FleetConfig, TimeRequestsConfig
+from pcmole.fleet import FleetTracker
+from pcmole.store import Store
+from pcmole.timekeeper import TimeKeeper
+from pcmole.util import local_iana_zone, windows_cover, windows_zone_to_iana
 
 
 def cfg_of(text):
@@ -193,7 +193,7 @@ time_limits:
 
 
 def test_only_a_loosening_switch_restarts_the_grace_period():
-    from pclink.models import SessionInfo
+    from pcmole.models import SessionInfo
     tk, store, cfg = make_tk("""
 time_limits:
   users:
@@ -462,7 +462,7 @@ def test_api_allowed_hosts():
 
 
 def test_example_config_documents_the_new_sections():
-    from pclink import example_config
+    from pcmole import example_config
     cfg = cfg_of(example_config.EMBEDDED)
     assert cfg.time_limits.time_requests == TimeRequestsConfig() and cfg.time_limits.profiles == {}
     assert "# profiles:" in example_config.EMBEDDED and "time_requests:" in example_config.EMBEDDED

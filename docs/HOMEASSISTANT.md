@@ -1,8 +1,18 @@
 # Home Assistant integration
 
-The **PC Link integration** (a HACS custom integration with a UI setup flow)
+The **PC Mole integration** (a HACS custom integration with a UI setup flow)
 connects a PC to Home Assistant through the PC's local API: WebSocket push
 plus REST. The PC is found on the LAN automatically (mDNS).
+
+**Coming from PC Link** (the name before 0.7.0): PC Mole is another
+integration to Home Assistant, with the domain `pcmole`. Update the PCs to
+0.7.0 or later first; then remove the PC Link entries and the
+`custom_components/pclink` folder, install PC Mole, restart Home Assistant and
+add the PCs again with the tokens they have. The entities come back under the
+names they had, except the few with the product's name in them
+(`..._pc_link_update` is now `..._pc_mole_update`). The actions are `pcmole.*`
+and the event is `pcmole_event`. A PC that still runs PC Link is not set up:
+the integration reports its service as too old.
 
 ---
 
@@ -12,26 +22,26 @@ plus REST. The PC is found on the LAN automatically (mDNS).
 
 **Standalone build:** nothing to do - the installer sets it up (the API on
 for the LAN, a token, HTTPS with a certificate of the PC's own, the firewall
-rule) and ends by showing the token. `pclink.exe setup-api --show` shows it
+rule) and ends by showing the token. `pcmole.exe setup-api --show` shows it
 again.
 
 **Python install, or to set it up by hand** (elevated prompt):
 
 ```powershell
-python -m pclink setup-api
+python -m pcmole setup-api
 ```
 
-writes it all into `%ProgramData%\PCLink\config.yaml`, restarts the service
+writes it all into `%ProgramData%\PC Mole\config.yaml`, restarts the service
 and prints the token. It keeps a token and a certificate that are there
 already, so it can be run again at any time; `--new-token` / `--new-cert`
 replace them (Home Assistant then needs the new one), `--no-tls` leaves HTTPS
 off. A Python install also needs the firewall rule:
 
 ```powershell
-New-NetFirewallRule -DisplayName "PC Link API" -Direction Inbound -Protocol TCP -LocalPort 47392 -Action Allow -Profile Private
+New-NetFirewallRule -DisplayName "PC Mole API" -Direction Inbound -Protocol TCP -LocalPort 47392 -Action Allow -Profile Private
 ```
 
-(`pclink api-token` and `pclink make-cert` still print the pieces for editing
+(`pcmole api-token` and `pcmole make-cert` still print the pieces for editing
 the `api:` section by hand.)
 
 The integration uses `api.token`. An optional second token, `api.read_token`,
@@ -41,18 +51,18 @@ the API without a token (see [API.md](API.md#authentication)).
 ### 2. In Home Assistant: install the integration
 
 **Marketplace / HACS:** Settings → Marketplace (Home Assistant 2026.11 and
-newer; HACS on older releases) → search **PC Link** → install → restart Home
+newer; HACS on older releases) → search **PC Mole** → install → restart Home
 Assistant. Until it is listed there: ⋮ → *Custom repositories* → add
-`https://github.com/cslehel/home-assistant-pc-link` as *Integration* first.
+`https://github.com/cslehel/home-assistant-pc-mole` as *Integration* first.
 
-**Manual:** copy `custom_components/pclink/` from this repository into your
+**Manual:** copy `custom_components/pcmole/` from this repository into your
 Home Assistant `config/custom_components/` folder and restart.
 
 ### 3. Add the PC
 
 Settings → Devices & services. If the PC is on the same network it is already
 listed as **Discovered** (the service announces itself with mDNS): click
-*Configure*, enter the token, done. Otherwise *Add integration* → **PC Link**,
+*Configure*, enter the token, done. Otherwise *Add integration* → **PC Mole**,
 enter the PC's IP address or host name, the port and the token.
 
 A device named after the PC appears with every entity; new users, rules,
@@ -79,7 +89,7 @@ Home Assistant asks for a new token:
 | Token | What Home Assistant can do with it |
 |---|---|
 | `api.token` (everyday) | everything on this page - limits, bonus minutes, focus, rules, profiles, lock / log off, power, messages, screenshots, time requests - **except** the things below when `api.admin_token` is set on the PC |
-| `api.admin_token` | all of the above, plus: the custom-command buttons (`commands:` in `config.yaml`), `pclink.launch` with a free command line (a configured app by `name` works with the everyday token), *Reload configuration* / `pclink.reload_config`, installing a PC Link update from the update entity, and - in workplace mode - what counts as work and the work hours (`pclink.set_workplace` and the PC's work-settings entities; [WORKPLACE.md](WORKPLACE.md#changing-it-from-home-assistant)) |
+| `api.admin_token` | all of the above, plus: the custom-command buttons (`commands:` in `config.yaml`), `pcmole.launch` with a free command line (a configured app by `name` works with the everyday token), *Reload configuration* / `pcmole.reload_config`, installing a PC Mole update from the update entity, and - in workplace mode - what counts as work and the work hours (`pcmole.set_workplace` and the PC's work-settings entities; [WORKPLACE.md](WORKPLACE.md#changing-it-from-home-assistant)) |
 
 Without `api.admin_token` on the PC there is only one token and it may do
 all of it. With the everyday token entered, the admin things fail with
@@ -103,7 +113,7 @@ connects again. Giving the PC a fixed address avoids all of it.
 
 The integration checks on every connection that the PC answering is the one
 the entry was made for (its `device.id`). If the address now belongs to another
-PC Link PC - two PCs with the same token that swapped addresses, say - that PC
+PC Mole PC - two PCs with the same token that swapped addresses, say - that PC
 is ignored: nothing is read from it, no command is sent to it and no entity is
 removed; the entry's entities are unavailable and a repair names both PCs and
 asks for the right address. Changing `device.id` on a PC has the same effect:
@@ -130,39 +140,39 @@ when only one PC is configured) and an optional `pin` field for the parent PIN:
 
 | Action | Fields |
 |---|---|
-| `pclink.add_minutes` | `user`, `minutes` |
-| `pclink.earn` | `user`, `minutes`, `reason` |
-| `pclink.reward` | `user`, `name` |
-| `pclink.set_limit` | `user`, `scope` (today / weekday / weekend / weekly), `minutes` (empty = drop the override, the limit from `config.yaml` applies again; `unlimited` = no limit) |
-| `pclink.clear_overrides` | `user` |
-| `pclink.block` / `pclink.unblock` | `user` |
-| `pclink.focus` / `pclink.focus_off` | `user`, `minutes`, `allow` |
-| `pclink.extend_bedtime` | `user`, `minutes` |
-| `pclink.rule_enabled` / `pclink.rule_limit` | `user`, `rule`, `enabled` / `minutes` (empty = back to the configured limit, `unlimited` = none), `scope` (today / weekly) |
-| `pclink.set_rule` / `pclink.remove_rule` | `user`, `rule` and the rule's fields: see [Editing rules](#editing-rules-from-home-assistant) |
-| `pclink.breaks` | `user`, `enabled` |
-| `pclink.notify` | `message`, `title`, `user`, `level` |
-| `pclink.logoff` / `pclink.lock` | `user` (optional) |
-| `pclink.volume` | `user`, `level`, `muted` |
-| `pclink.display` | `enabled` (on / off), `user` (optional: every seat) |
-| `pclink.screenshot` | `user` |
-| `pclink.launch` / `pclink.close_app` | `name` or `command` / `process`, `user` |
-| `pclink.power` | `action` (shutdown / reboot / sleep / hibernate / cancel_shutdown), `delay`, `message` |
-| `pclink.wake_on_lan` | `mac`, `broadcast`, `port` |
-| `pclink.pin` / `pclink.pin_lock` | `pin` |
-| `pclink.parent_present` | `present` |
-| `pclink.block_item` | `user`, `item` (program or website) |
-| `pclink.unblock_item` | `user`, `item` (or `all`) |
-| `pclink.usage_report` | `user`, `hours` (returns the report) |
-| `pclink.answer_time_request` | `user`, `approve` (on / off), `minutes` (optional: other than what was asked for): see [Asking for more time](#asking-for-more-time) |
-| `pclink.set_profile` | `profile` (a configured name, or `normal`), `user` (optional: everyone who has it): see [Profiles](#profiles-holiday-school-day-) |
-| `pclink.reload_config` | |
-| `pclink.set_workplace` | workplace mode, admin level: `work_apps`, `work_sites`, `work_categories` (whole lists), `work_hours` (one line, such as `mon-fri 08:00-17:00`, or `always`), `add`, `remove` (programs and websites one by one), `reset` (true, or the fields): see [Workplace mode](WORKPLACE.md#changing-it-from-home-assistant) |
-| `pclink.command` | `data`: any JSON command from the table at the end of this page (returns the PC's response) |
+| `pcmole.add_minutes` | `user`, `minutes` |
+| `pcmole.earn` | `user`, `minutes`, `reason` |
+| `pcmole.reward` | `user`, `name` |
+| `pcmole.set_limit` | `user`, `scope` (today / weekday / weekend / weekly), `minutes` (empty = drop the override, the limit from `config.yaml` applies again; `unlimited` = no limit) |
+| `pcmole.clear_overrides` | `user` |
+| `pcmole.block` / `pcmole.unblock` | `user` |
+| `pcmole.focus` / `pcmole.focus_off` | `user`, `minutes`, `allow` |
+| `pcmole.extend_bedtime` | `user`, `minutes` |
+| `pcmole.rule_enabled` / `pcmole.rule_limit` | `user`, `rule`, `enabled` / `minutes` (empty = back to the configured limit, `unlimited` = none), `scope` (today / weekly) |
+| `pcmole.set_rule` / `pcmole.remove_rule` | `user`, `rule` and the rule's fields: see [Editing rules](#editing-rules-from-home-assistant) |
+| `pcmole.breaks` | `user`, `enabled` |
+| `pcmole.notify` | `message`, `title`, `user`, `level` |
+| `pcmole.logoff` / `pcmole.lock` | `user` (optional) |
+| `pcmole.volume` | `user`, `level`, `muted` |
+| `pcmole.display` | `enabled` (on / off), `user` (optional: every seat) |
+| `pcmole.screenshot` | `user` |
+| `pcmole.launch` / `pcmole.close_app` | `name` or `command` / `process`, `user` |
+| `pcmole.power` | `action` (shutdown / reboot / sleep / hibernate / cancel_shutdown), `delay`, `message` |
+| `pcmole.wake_on_lan` | `mac`, `broadcast`, `port` |
+| `pcmole.pin` / `pcmole.pin_lock` | `pin` |
+| `pcmole.parent_present` | `present` |
+| `pcmole.block_item` | `user`, `item` (program or website) |
+| `pcmole.unblock_item` | `user`, `item` (or `all`) |
+| `pcmole.usage_report` | `user`, `hours` (returns the report) |
+| `pcmole.answer_time_request` | `user`, `approve` (on / off), `minutes` (optional: other than what was asked for): see [Asking for more time](#asking-for-more-time) |
+| `pcmole.set_profile` | `profile` (a configured name, or `normal`), `user` (optional: everyone who has it): see [Profiles](#profiles-holiday-school-day-) |
+| `pcmole.reload_config` | |
+| `pcmole.set_workplace` | workplace mode, admin level: `work_apps`, `work_sites`, `work_categories` (whole lists), `work_hours` (one line, such as `mon-fri 08:00-17:00`, or `always`), `add`, `remove` (programs and websites one by one), `reset` (true, or the fields): see [Workplace mode](WORKPLACE.md#changing-it-from-home-assistant) |
+| `pcmole.command` | `data`: any JSON command from the table at the end of this page (returns the PC's response) |
 
 ```yaml
 # Grant Kevin 20 more minutes (PIN inline when one is configured)
-action: pclink.add_minutes
+action: pcmole.add_minutes
 data:
   user: kevin
   minutes: 20
@@ -172,13 +182,13 @@ data:
 To remove a limit for good, use `minutes: unlimited` (YAML; the number field
 of the action editor cannot hold it). Leaving `minutes` out only drops the
 override made from Home Assistant, after which the limit in the PC's
-`config.yaml` applies again; `pclink.clear_overrides` does that for all of a
+`config.yaml` applies again; `pcmole.clear_overrides` does that for all of a
 user's limits at once.
 
 A refused action (for example "parent pin required") fails with that message,
 so it is visible in the automation trace or the UI.
 
-`pclink.command`, `pclink.launch` and `pclink.reload_config` run programs on
+`pcmole.command`, `pcmole.launch` and `pcmole.reload_config` run programs on
 the PC or change what it runs, so only Home Assistant **administrators** may
 call them from the UI; automations and scripts can still use them. The other
 actions are open to every user as before (anything that gives time is guarded
@@ -191,7 +201,7 @@ when one fails the action fails with a message naming the PCs that refused or
 could not be reached. Called with a response (`response_variable:`), it only
 fails when all of them did: the response then holds `results` from the PCs
 that took it and `errors` (PC id → message) for the others.
-The **PC Link (all PCs)** device is a target
+The **PC Mole (all PCs)** device is a target
 too: the action then goes to every PC that is loaded. That works for the actions
 that mean the same on every PC - `block` / `unblock`, `focus` / `focus_off`,
 `extend_bedtime`, `breaks`, `rule_enabled`, `set_rule` / `remove_rule`,
@@ -214,7 +224,7 @@ the response has `retry_after` (PC id → seconds) next to `errors`.
 
 ### Events
 
-Every event the PC reports is fired on the bus as `pclink_event` with
+Every event the PC reports is fired on the bus as `pcmole_event` with
 `device_id`, `pc_id`, `pc_name`, `event` and, for user events, `user`
 (plus event-specific fields such as `minutes` or `reward`). The **device
 triggers** below are built on these.
@@ -230,7 +240,7 @@ right now can test for `replayed`.
 ### Several PCs
 
 Add each PC as its own integration entry. From the second PC on, the
-integration adds the device [**PC Link (all PCs)**](#the-all-pcs-device) with
+integration adds the device [**PC Mole (all PCs)**](#the-all-pcs-device) with
 every user's totals across the PCs. With `time_limits.shared_budget: true`
 on a PC, the integration also tells that PC what its users did on the other
 PCs, so one limit spans all of them
@@ -272,7 +282,7 @@ programs, websites, messages - by `**REDACTED**`.
   ```
 
   (Excluding `call_service` drops every action call from the logbook's
-  history; keep the PIN in `secrets.yaml` - `pin: !secret pclink_pin` - for
+  history; keep the PIN in `secrets.yaml` - `pin: !secret pcmole_pin` - for
   automations either way.)
 
 ---
@@ -296,19 +306,19 @@ Everything is grouped under one HA **device** named after the PC. Its entities:
 - `binary_sensor` someone using the PC,
   **someone at the PC** (presence), battery charging, **Parent PIN unlocked**,
   **Monitored account is an administrator** (a problem sensor; the `accounts`
-  attribute names them: such an account can stop PC Link, make it a standard
+  attribute names them: such an account can stop PC Mole, make it a standard
   one).
 - `text` **Parent PIN** (password field; see *Parent PIN* below), broadcast
   message to everyone.
 - `switch` time limits (global on/off), **Parent at home** (auto-extends
   bedtimes; set it from a presence automation).
-- `switch` **User simulator relay**, for testing PC Link with the
+- `switch` **User simulator relay**, for testing PC Mole with the
   [user simulator](../tools/usersim/README.md). It is disabled until you enable
-  the entity. While it is on, PC Link's admin token can drive a simulator
+  the entity. While it is on, PC Mole's admin token can drive a simulator
   running in a user's session through the PC's API. Switching it on needs the
   admin token (enter `api.admin_token` in the integration). It switches itself
   off after 8 hours; the `until` attribute says when.
-- `select` **PC Link mode**: *parental* or *workplace*
+- `select` **PC Mole mode**: *parental* or *workplace*
   ([Switching modes](WORKPLACE.md#switching-modes)). Disabled until you enable
   the entity, since workplace mode switches all parental control off. Choosing
   a mode needs the admin token; the PC changes the `mode:` line of its
@@ -317,9 +327,9 @@ Everything is grouped under one HA **device** named after the PC. Its entities:
   sessions, **Reload configuration**, **Launch/Close <app>** for each entry in
   `apps:`, plus any custom commands.
 - Hardware sensors (temps/fans/power) appear as individual `sensor` entities.
-- `update` **PC Link update**: the version installed on the PC and the latest
+- `update` **PC Mole update**: the version installed on the PC and the latest
   release on GitHub, with an *Install* button (standalone build, unless
-  `updates.allow_install: false`), plus a **Check for PC Link update** button.
+  `updates.allow_install: false`), plus a **Check for PC Mole update** button.
   The PC checks every `updates.check_interval_hours` and downloads the release
   itself; the download must match the SHA-256 GitHub publishes for it, and a
   code-signed copy only accepts a release signed by the same publisher (see
@@ -395,8 +405,8 @@ seat"*, *"came back to the seat"*, *"had a seat that could not be locked"*
 *"needs a reboot for updates"*, *"has Windows updates pending"*, *"USB
 devices changed"*, *"printer reported an error"*.
 
-Two more events are fired as `pclink_event`, without a device trigger:
-`pclink_update_available` (a newer PC Link release was found) and
+Two more events are fired as `pcmole_event`, without a device trigger:
+`pcmole_update_available` (a newer PC Mole release was found) and
 `blocklist_changed` (with `user`, `item` and `blocked`).
 
 ## Tampering and service health
@@ -404,12 +414,12 @@ Two more events are fired as `pclink_event`, without a device trigger:
 Per managed user:
 
 - **`<user> tampering suspected`** (binary sensor, device class *tamper*) turns
-  on when something looks like an attempt to get around PC Link, and
+  on when something looks like an attempt to get around PC Mole, and
   **`<user> tampering reason`** says what: `agent_silent` (the tray program
   stopped reporting), `agent_killed` (it was ended), `report_rejected` (it sent
   something that cannot be true), `clock_changed`, `time_zone_changed`. The
   reason's attributes hold the time and details. The device trigger
-  *"… may have tampered with PC Link"* fires at that moment.
+  *"… may have tampered with PC Mole"* fires at that moment.
 - **`<user> clear tampering warning`** (button) turns the warning off again
   once you have looked into it.
 
@@ -423,9 +433,9 @@ Per PC, under *Diagnostic*:
   stamp) are disabled by default; enable them when you look into a problem.
 
 ```yaml
-# Tell a parent when a child's PC Link agent was ended
+# Tell a parent when a child's PC Mole agent was ended
 automation:
-  - alias: "PC Link: tampering"
+  - alias: "PC Mole: tampering"
     trigger:
       - platform: state
         entity_id: binary_sensor.family_pc_kevin_tampering_suspected
@@ -433,7 +443,7 @@ automation:
     action:
       - action: notify.mobile_app_dads_phone
         data:
-          title: "PC Link"
+          title: "PC Mole"
           message: "Kevin's PC: {{ states('sensor.family_pc_kevin_tampering_reason') }}"
 ```
 
@@ -447,24 +457,24 @@ set by hand (limit today, weekday limit ...) still wins. A profile that gives
 more time needs the parent PIN, like any grant. The list follows the PC's
 configuration: a profile added there appears after the PC reloads it.
 
-`pclink.set_profile` does the same from an automation - with `user` for one
-user, without for everyone who has that profile, and with **PC Link (all
+`pcmole.set_profile` does the same from an automation - with `user` for one
+user, without for everyone who has that profile, and with **PC Mole (all
 PCs)** as the device for every PC:
 
 ```yaml
 # Holiday limits on every PC during the school holidays
 automation:
-  - alias: "PC Link: holiday profile"
+  - alias: "PC Mole: holiday profile"
     trigger:
       - platform: state
         entity_id: calendar.school_holidays
     action:
-      - action: pclink.set_profile
+      - action: pcmole.set_profile
         target:
-          device_id: <id of "PC Link (all PCs)">
+          device_id: <id of "PC Mole (all PCs)">
         data:
           profile: "{{ 'holiday' if trigger.to_state.state == 'on' else 'normal' }}"
-          pin: !secret pclink_pin
+          pin: !secret pcmole_pin
 ```
 
 The event `profile_changed` (with a device trigger) reports every switch.
@@ -476,7 +486,7 @@ menu of a managed user offers *Ask for more time* with the configured amounts.
 A request shows up as **`<user> time request`** (the minutes asked for, 0 when
 there is none; the attributes say when it was made and when it expires) and
 can be answered with the **`<user> approve time request`** /
-**`<user> deny time request`** buttons or with `pclink.answer_time_request`
+**`<user> deny time request`** buttons or with `pcmole.answer_time_request`
 (`user`, `approve`, optionally other `minutes` than asked for, `pin`). The
 child is told either way. Approving is a grant: with a parent PIN configured
 it needs the PIN or an unlocked PIN. Events / device triggers:
@@ -495,11 +505,11 @@ An actionable notification on a parent's phone (Home Assistant companion app):
 
 ```yaml
 automation:
-  - alias: "PC Link: Kevin asks for more time"
+  - alias: "PC Mole: Kevin asks for more time"
     mode: parallel
     trigger:
       - platform: event
-        event_type: pclink_event
+        event_type: pcmole_event
         event_data:
           event: time_requested
           user: kevin
@@ -509,7 +519,7 @@ automation:
       - variables:
           minutes: "{{ trigger.event.data.minutes }}"
           pc: "{{ trigger.event.data.device_id }}"
-          tag: "pclink_{{ context.id }}"
+          tag: "pcmole_{{ context.id }}"
       - action: notify.mobile_app_dads_phone
         data:
           title: "{{ trigger.event.data.pc_name }}"
@@ -538,17 +548,17 @@ automation:
               action: "DENY_{{ context.id }}"
         timeout: "00:30:00"          # time_requests.expire_minutes on the PC
         continue_on_timeout: false
-      - action: pclink.answer_time_request
+      - action: pcmole.answer_time_request
         data:
           device_id: "{{ pc }}"      # the PC the request was made on
           user: kevin
           approve: "{{ not wait.trigger.event.data.action.startswith('DENY_') }}"
           minutes: >-
             {{ (minutes | int / 2) | round | int if wait.trigger.event.data.action.startswith('HALF_') else minutes | int }}
-          pin: !secret pclink_pin    # only when a parent PIN is configured
+          pin: !secret pcmole_pin    # only when a parent PIN is configured
 ```
 
-`pclink.answer_time_request` always goes to one PC (the request waits on the
+`pcmole.answer_time_request` always goes to one PC (the request waits on the
 PC it was made on), so it is refused for the "all PCs" device.
 
 ## Upgrade notes
@@ -556,7 +566,7 @@ PC it was made on), so it is refused for the "all PCs" device.
 - The integration now checks that the PC answering at an entry's address is
   the PC that was added. If you changed `device.id` on a PC after adding it,
   the entry reports "a different PC answers": remove it and add the PC again.
-- `pclink_event` is also fired for events the PC recorded while Home Assistant
+- `pcmole_event` is also fired for events the PC recorded while Home Assistant
   was not connected, with `replayed: true`. Automations that trigger on the
   event directly (not through a device trigger's own conditions) and must not
   act on something that happened minutes ago should add the condition
@@ -574,7 +584,7 @@ PC it was made on), so it is refused for the "all PCs" device.
   installs updates; see "Which token" above.
 - The "Visit" link on the PC's device page opens the PC's setup page (over
   HTTPS when the entry uses it); the page asks for the token itself.
-- With one PC left, the "PC Link (all PCs)" device and its entities are
+- With one PC left, the "PC Mole (all PCs)" device and its entities are
   removed. They come back when a second PC is added.
 - Diagnostics redact every free text; attach them to issues as they are.
 
@@ -599,7 +609,7 @@ shown in `time remaining` → `limit_details` → `last_refusal`.
 
 ## The "all PCs" device
 
-A virtual device **PC Link (all PCs)**: *PCs online*, *PCs in use*, *Any PC
+A virtual device **PC Mole (all PCs)**: *PCs online*, *PCs in use*, *Any PC
 in use* and, per user, *total time today* (minutes per PC, the tightest
 remaining time and more as attributes), *status (all PCs)*, *active on* and
 *logged in anywhere*.
@@ -607,7 +617,7 @@ remaining time and more as attributes), *status (all PCs)*, *active on* and
 It appears as soon as two PCs are set up and is worked out in Home Assistant
 from the state of each PC; nothing has to be configured. A PC that is
 switched off still counts with the minutes it reported today. It has an
-entry of its own on the integration's page, **PC Link (all PCs)**, made by
+entry of its own on the integration's page, **PC Mole (all PCs)**, made by
 the integration and removed again when fewer than two PCs are left; every
 PC's entry holds that PC's device only. To do without the all-PCs entities,
 disable that entry (a deleted one comes back with the next PC that is set
@@ -645,11 +655,11 @@ is back.
 ## Free-form JSON commands
 
 Anything not exposed as an entity can be sent as JSON: through the
-`pclink.command` action, or with `POST /api/command` (see [API.md](API.md)):
+`pcmole.command` action, or with `POST /api/command` (see [API.md](API.md)):
 
 ```yaml
 # Grant Kevin 20 more minutes today (PIN inline when one is configured)
-action: pclink.command
+action: pcmole.command
 data:
   data: {"action": "add_minutes", "user": "kevin", "minutes": 20, "pin": "1234"}
 ```
@@ -680,7 +690,7 @@ Supported actions:
 | `parent_present` | `present` | same as the switch |
 | `pin`, `pin_lock` | `pin` | unlock / re-lock the parent PIN |
 | `check_updates`, `install_updates` | | Windows Update |
-| `pclink_update_check`, `pclink_update_install` | | look for / install a new PC Link release |
+| `pcmole_update_check`, `pcmole_update_install` | | look for / install a new PC Mole release |
 | `block_item`, `unblock_item` | `user`, `item` | the per-user block list (`unblock_item` accepts `all`) |
 | `usage_report` | `user`, `hours` | apps, websites and presence in the last hours (returned as `report`) |
 | `run` | `name` | custom command |
@@ -699,7 +709,7 @@ made, without touching the file:
 
 ```yaml
 # A new rule: Roblox for 30 minutes on school days, an hour at the weekend, afternoons only
-action: pclink.set_rule
+action: pcmole.set_rule
 data:
   user: kevin
   rule: Roblox
@@ -712,7 +722,7 @@ data:
 
 ```yaml
 # Change one thing of an existing rule (also of a rule from config.yaml)
-action: pclink.set_rule
+action: pcmole.set_rule
 data:
   user: kevin
   rule: YouTube
@@ -732,14 +742,14 @@ data:
   allows more - more minutes on any day or per week, longer hours, fewer
   programs or websites covered, a warning instead of closing, no longer
   blocked - needs the PIN, and so does removing a rule.
-- `pclink.remove_rule` deletes a rule made this way. For a rule from
+- `pcmole.remove_rule` deletes a rule made this way. For a rule from
   `config.yaml` it drops the changes made here and the configured rule applies
   again. A changed rule keeps its changed form when `config.yaml` is edited
   later; remove the change to follow the file again.
 - Rules made here belong to one user on one PC and are stored in the PC's
   database, next to the block list.
 
-`pclink.rule_limit` with `scope: weekly` (or the `<rule> weekly limit`
+`pcmole.rule_limit` with `scope: weekly` (or the `<rule> weekly limit`
 number) sets only the weekly budget of a rule; without `minutes` the
 configured budget applies again.
 
@@ -752,7 +762,7 @@ name (`roblox` or `roblox.exe`) or a website (`youtube.com`, or paste its
 address) into the *block* field: from then on the program is closed, or the
 browser tab showing that site, whenever the user brings it to the front, with a
 short notice. Typing an entry into *unblock* removes it (`all` clears the
-list). The actions `pclink.block_item` and `pclink.unblock_item` (`user`,
+list). The actions `pcmole.block_item` and `pcmole.unblock_item` (`user`,
 `item`) do the same from automations.
 
 Blocking needs no PIN; unblocking counts as "disable" for the
@@ -761,7 +771,7 @@ rules written in `config.yaml` are separate and stay as they are. This is the
 same mechanism as those rules, not a network filter: it needs the agent
 running in the user's session, matches programs by file name and websites by
 the address the browser shows (subdomains included), and applies to managed
-users only. Parts of Windows and PC Link itself cannot be blocked.
+users only. Parts of Windows and PC Mole itself cannot be blocked.
 
 ## Example: usage report (applications and websites in the last 10 hours)
 
@@ -804,11 +814,11 @@ and **away time today**. Idle means no input for `activity.idle_seconds`
 (10 minutes) with nothing playing; time in those states is not credited to the
 application that happens to be in front.
 
-For any other window, the action `pclink.usage_report` (`user`, `hours`)
+For any other window, the action `pcmole.usage_report` (`user`, `hours`)
 returns the same report as response data, e.g. to send it as a notification:
 
 ```yaml
-- action: pclink.usage_report
+- action: pcmole.usage_report
   data: {user: kevin, hours: 24}
   response_variable: usage
 - action: notify.mobile_app_phone
@@ -842,7 +852,7 @@ automation:
   - alias: "Kevin ran out of time"
     trigger:
       - platform: device
-        domain: pclink
+        domain: pcmole
         device_id: <the PC's device id>
         type: time_up
         subtype: kevin
@@ -883,18 +893,18 @@ entities:
 type: entities
 title: Screen time (all PCs)
 entities:
-  - entity: sensor.pc_link_all_pcs_pcs_online
-  - entity: sensor.pc_link_all_pcs_pcs_in_use
-  - entity: sensor.pc_link_all_pcs_kevin_total_time_today
-  - entity: sensor.pc_link_all_pcs_kevin_active_on
-  - entity: sensor.pc_link_all_pcs_sarah_total_time_today
-  - entity: sensor.pc_link_all_pcs_sarah_active_on
+  - entity: sensor.pc_mole_all_pcs_pcs_online
+  - entity: sensor.pc_mole_all_pcs_pcs_in_use
+  - entity: sensor.pc_mole_all_pcs_kevin_total_time_today
+  - entity: sensor.pc_mole_all_pcs_kevin_active_on
+  - entity: sensor.pc_mole_all_pcs_sarah_total_time_today
+  - entity: sensor.pc_mole_all_pcs_sarah_active_on
 ```
 
 ## Example: WOL another PC through this one
 
 ```yaml
-action: pclink.wake_on_lan
+action: pcmole.wake_on_lan
 data:
   mac: "AA:BB:CC:DD:EE:FF"
 ```

@@ -15,15 +15,15 @@ from datetime import date, datetime, timedelta
 import pytest
 import yaml
 
-from pclink.agent import main as agent_main
-from pclink.agent.tray import menu_entries
-from pclink.api import ApiServer, is_admin_command
-from pclink.config import ApiConfig, Config, ConfigError, WorkplaceConfig, parse_workplace, text_with_mode
-from pclink.core import SETTING_MODE, Orchestrator
-from pclink.models import Activity, AgentReport, ForegroundInfo, MediaInfo
-from pclink.store import Store
-from pclink.webui import MY_PAGE
-from pclink.workplace import (MyDataLinks, in_work_hours, is_work, redact_report, site_verdict, work_kind)
+from pcmole.agent import main as agent_main
+from pcmole.agent.tray import menu_entries
+from pcmole.api import ApiServer, is_admin_command
+from pcmole.config import ApiConfig, Config, ConfigError, WorkplaceConfig, parse_workplace, text_with_mode
+from pcmole.core import SETTING_MODE, Orchestrator
+from pcmole.models import Activity, AgentReport, ForegroundInfo, MediaInfo
+from pcmole.store import Store
+from pcmole.webui import MY_PAGE
+from pcmole.workplace import (MyDataLinks, in_work_hours, is_work, redact_report, site_verdict, work_kind)
 
 from .test_orchestrator import FakeAgentServer, FakeApi, FakeBlocker, FakeSessions, attach, report, session
 
@@ -215,7 +215,7 @@ def test_my_data_links():
 # ---------------------------------------------------------------------------
 
 def test_work_figures_are_stored_and_purged(tmp_path):
-    path = str(tmp_path / "pclink.db")
+    path = str(tmp_path / "pcmole.db")
     store = Store(path)
     today = date(2026, 11, 30)
     store.add_work("Anna", today, "work", 60)
@@ -416,8 +416,8 @@ def test_reload_switches_the_mode_and_the_my_data_server(tmp_path):
 
 
 @pytest.mark.parametrize("text, expected", [
-    ("# PC Link\ndevice: {name: X}\nmode: parental    # set by hand\nmultiseat:\n  mode: auto\n",
-     "# PC Link\ndevice: {name: X}\nmode: workplace    # set by hand\nmultiseat:\n  mode: auto\n"),
+    ("# PC Mole\ndevice: {name: X}\nmode: parental    # set by hand\nmultiseat:\n  mode: auto\n",
+     "# PC Mole\ndevice: {name: X}\nmode: workplace    # set by hand\nmultiseat:\n  mode: auto\n"),
     ("mode: 'parental'\ndevice: {name: X}\n", "mode: workplace\ndevice: {name: X}\n"),
     ("mode:\ndevice: {name: X}\n", "mode: workplace\ndevice: {name: X}\n"),
     ("# header\n\n---\ndevice: {name: X}\n", "# header\n\n---\nmode: workplace\ndevice: {name: X}\n"),
@@ -449,18 +449,18 @@ def test_the_mode_is_switched_from_home_assistant_through_config_yaml(tmp_path):
     orch._config_mtime = orch._stat_config()
     orch.tick()
     assert store.get_setting(Store.GLOBAL, SETTING_MODE) == "parental"
-    select = next(e for e in orch.api_entities()["entities"] if e["key"] == "pclink_mode")
+    select = next(e for e in orch.api_entities()["entities"] if e["key"] == "pcmole_mode")
     assert select["platform"] == "select" and select["options"] == ["parental", "workplace"]
     assert select["enabled"] is False and select["value"] == "mode"   # enabled in Home Assistant first
 
-    result = orch.dispatch("pclink_mode", "workplace")
+    result = orch.dispatch("pcmole_mode", "workplace")
     assert result["ok"] and result["changed"] and orch.cfg.workplace_mode
     written = path.read_text(encoding="utf-8")
     assert "mode: workplace   # the family PC" in written and "kevin" in written   # the rest as it was
     step(orch, sessions)
     assert ("pc", "mode_changed") in api.events and api.pc["mode"] == "workplace"
     assert any(e["kind"] == "mode_set" for e in store.recent_events(20))
-    assert orch.dispatch("pclink_mode", "workplace") == {"ok": True, "mode": "workplace", "changed": False}
+    assert orch.dispatch("pcmole_mode", "workplace") == {"ok": True, "mode": "workplace", "changed": False}
 
     back = orch.api_command({"action": "set_mode", "mode": "parental"})   # back again, from workplace mode
     assert back["ok"] and back["changed"] and not orch.cfg.workplace_mode
@@ -471,11 +471,11 @@ def test_the_mode_is_switched_from_home_assistant_through_config_yaml(tmp_path):
 def test_the_mode_cannot_be_switched_without_a_file_or_with_a_broken_one(tmp_path):
     orch, *_ = build(MONDAY)
     orch.cfg.source_path = None
-    assert "config file" in orch.dispatch("pclink_mode", "parental")["error"]
+    assert "config file" in orch.dispatch("pcmole_mode", "parental")["error"]
     path = tmp_path / "config.yaml"
     path.write_text("mode: workplace\nmode: workplace\n", encoding="utf-8")
     orch.cfg.source_path = str(path)
-    refused = orch.dispatch("pclink_mode", "parental")
+    refused = orch.dispatch("pcmole_mode", "parental")
     assert refused["ok"] is False and "by hand" in refused["error"] and orch.cfg.workplace_mode
     assert path.read_text(encoding="utf-8") == "mode: workplace\nmode: workplace\n"
 
@@ -492,7 +492,7 @@ def test_the_recorded_employees_are_checked_for_being_administrators():
 
 def test_switching_the_mode_needs_the_admin_token():
     assert is_admin_command({"action": "set_mode", "mode": "workplace"})
-    assert is_admin_command({"action": "set", "entity": "pclink_mode", "value": "parental"})
+    assert is_admin_command({"action": "set", "entity": "pcmole_mode", "value": "parental"})
 
 
 def test_switching_back_to_parental_mode_restores_its_entities():
@@ -696,8 +696,8 @@ def test_the_agent_opens_only_the_link_the_service_gives(monkeypatch):
 # ---------------------------------------------------------------------------
 
 def test_work_hours_on_one_line_and_back():
-    from pclink.config import hours_from_text
-    from pclink.workplace import hours_summary
+    from pcmole.config import hours_from_text
+    from pcmole.workplace import hours_summary
 
     assert hours_from_text("Mon-Fri 08:00-12:00, 13:00-17:00; sat 09:00-12:00; sun off") == {
         "mon-fri": "08:00-12:00, 13:00-17:00", "sat": "09:00-12:00", "sun": "never"}
@@ -715,7 +715,7 @@ def test_work_hours_on_one_line_and_back():
 
 
 def test_a_change_applies_over_config_yaml_and_can_be_reset():
-    from pclink.workplace import MAX_WORK_ITEMS, change_workplace
+    from pcmole.workplace import MAX_WORK_ITEMS, change_workplace
 
     base = parse_workplace({"work_apps": ["excel.exe"], "work_sites": ["github.com"], "work_hours": {"mon-fri": "08:00-17:00"}})
     stored, wp = change_workplace(base, None, {"add": ["Code", "https://www.GitLab.com/group/x"], "remove": "github.com"})
@@ -781,7 +781,7 @@ def test_home_assistant_changes_what_counts_as_work_and_when():
 
 
 def test_the_work_settings_entities_and_the_admin_level():
-    from pclink.api import is_admin_command
+    from pcmole.api import is_admin_command
 
     orch, sessions, api, agents = build(MONDAY)
     _seat(orch, sessions, "anna", 2, name="excel.exe")

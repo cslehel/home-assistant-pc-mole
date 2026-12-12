@@ -7,16 +7,16 @@ from datetime import date, datetime, timedelta
 
 import pytest
 
-from pclink.activity import ActivityClassifier
-from pclink.config import BreakConfig, Config, ConfigError, FleetConfig, _parse_minutes, parse_rule
-from pclink.entities import EntityFactory
-from pclink.fleet import FleetTracker
-from pclink.models import Activity, ForegroundInfo
-from pclink.rules import RuleEngine
-from pclink.store import CACHE_DAYS, Store
-from pclink.timekeeper import bedtime_windows
-from pclink.util import parse_windows_split
-from pclink.wellbeing import BreakReminder
+from pcmole.activity import ActivityClassifier
+from pcmole.config import BreakConfig, Config, ConfigError, FleetConfig, _parse_minutes, parse_rule
+from pcmole.entities import EntityFactory
+from pcmole.fleet import FleetTracker
+from pcmole.models import Activity, ForegroundInfo
+from pcmole.rules import RuleEngine
+from pcmole.store import CACHE_DAYS, Store
+from pcmole.timekeeper import bedtime_windows
+from pcmole.util import parse_windows_split
+from pcmole.wellbeing import BreakReminder
 
 
 def cfg_of(users=None, **sections) -> Config:
@@ -34,7 +34,7 @@ def policy_of(**user):
 # -- 1. bedtime without a wake time --------------------------------------------------
 
 def test_bedtime_without_wake_time_ends_at_six_in_the_morning(caplog):
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         p = policy_of(bedtime="21:00")
     assert all(p.wake_time[d] == 360 for d in range(7))
     assert "wake_time" in caplog.text
@@ -221,13 +221,13 @@ def test_rules_whose_entities_would_share_an_id_are_refused():
 # -- 12. sites with a path, apps with a folder ---------------------------------------------------
 
 def test_site_with_a_path_warns_and_app_path_is_cut_to_its_name(caplog):
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         rule = parse_rule({"name": "Shorts", "sites": ["youtube.com/shorts"], "apps": [r"C:\Games\X.exe"],
                            "blocked": True}, "test")
     assert rule.sites == ["youtube.com"] and rule.apps == ["x.exe"]
     assert "youtube.com/shorts" in caplog.text and "x.exe" in caplog.text
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         parse_rule({"name": "YT", "sites": ["https://www.youtube.com/"], "blocked": True}, "test")
     assert caplog.text == ""
 
@@ -353,7 +353,7 @@ def test_old_day_buckets_leave_memory_but_stay_readable():
 
 
 def test_purge_runs_maintenance_on_a_file_database(tmp_path):
-    s = Store(str(tmp_path / "pclink.db"))
+    s = Store(str(tmp_path / "pcmole.db"))
     s.add_usage("kevin", date.today(), active=60)
     s.flush()
     s.purge(retention_days=90)
@@ -382,7 +382,7 @@ class _FakeWts:
 
 
 def _sessions(entries, users):
-    from pclink.winsessions import WindowsSessions
+    from pcmole.winsessions import WindowsSessions
     ws = WindowsSessions.__new__(WindowsSessions)
     ws._wts = _FakeWts(entries, users)
     ws._query_ex = lambda sid: None
@@ -392,14 +392,14 @@ def _sessions(entries, users):
 
 
 def test_one_session_that_cannot_be_queried_does_not_hide_the_others(caplog):
-    from pclink.winsessions import SessionQueryError
+    from pcmole.winsessions import SessionQueryError
     entries = [{"SessionId": 0, "State": 4}, {"SessionId": 1, "State": 0}, {"SessionId": 2, "State": 0},
                {"SessionId": 65536, "State": 6}]
     users = {1: "kevin", 2: "anna", 65536: OSError("listener")}
     ws = _sessions(entries, users)
     assert [s.user for s in ws.list_sessions()] == ["kevin", "anna"]
     ws._wts.users[2] = OSError("access denied")
-    with caplog.at_level(logging.WARNING, logger="pclink.winsessions"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.winsessions"):
         got = ws.list_sessions()
         ws.list_sessions()
     assert [s.user for s in got] == ["kevin", "anna"]   # anna: what was last known

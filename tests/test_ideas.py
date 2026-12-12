@@ -7,16 +7,16 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 import yaml
 
-from pclink import codesign
-from pclink import updater as up
-from pclink.api import ApiServer
-from pclink.codesign import PackageSignatures, Signature
-from pclink.config import ApiConfig, Config, ConfigError, UpdatesConfig, parse_rule
-from pclink.core import Orchestrator
-from pclink.models import Activity
-from pclink.rules import RuleEngine, rule_loosens
-from pclink.store import Store
-from pclink.util import make_clock
+from pcmole import codesign
+from pcmole import updater as up
+from pcmole.api import ApiServer
+from pcmole.codesign import PackageSignatures, Signature
+from pcmole.config import ApiConfig, Config, ConfigError, UpdatesConfig, parse_rule
+from pcmole.core import Orchestrator
+from pcmole.models import Activity
+from pcmole.rules import RuleEngine, rule_loosens
+from pcmole.store import Store
+from pcmole.util import make_clock
 
 from .test_api import FakeBackend, call
 from .test_orchestrator import FakeAgentServer, FakeApi, FakeBlocker, FakeSessions, attach, report, session
@@ -79,7 +79,7 @@ def test_time_zone_is_validated_and_drives_the_clock():
 
 
 def test_service_clock_follows_the_configured_zone_and_a_reload(monkeypatch):
-    import pclink.core as core_mod
+    import pcmole.core as core_mod
     monkeypatch.setattr(core_mod, "local_iana_zone", lambda: "Europe/Lisbon")
     cfg = Config.from_dict({"device": {"name": "TestPC"}, "time_limits": {"time_zone": "Asia/Tokyo"}})
     orch = Orchestrator(cfg, store=Store(":memory:"), sessions=FakeSessions(), blocker=FakeBlocker(), api=FakeApi())
@@ -90,7 +90,7 @@ def test_service_clock_follows_the_configured_zone_and_a_reload(monkeypatch):
     orch.reload_config(Config.from_dict({"device": {"name": "TestPC"}}))
     assert str(orch.clock().tzinfo) == "Europe/Lisbon"
     # and when the PC's zone cannot be told, local time as before - aware of the PC's own zone
-    from pclink.util import LOCAL_TZ
+    from pcmole.util import LOCAL_TZ
     monkeypatch.setattr(core_mod, "local_iana_zone", lambda: None)
     orch = Orchestrator(Config.from_dict({"device": {"name": "TestPC"}}), store=Store(":memory:"),
                         sessions=FakeSessions(), blocker=FakeBlocker(), api=FakeApi())
@@ -290,7 +290,7 @@ def test_display_switch_and_command():
 
 
 def test_agent_display_helper_is_harmless_off_windows():
-    from pclink.agent import win_activity
+    from pcmole.agent import win_activity
 
     if sys.platform != "win32":
         assert win_activity.set_display_power(False) is False and win_activity.set_display_power(True) is False
@@ -326,7 +326,7 @@ def test_read_token_configuration():
     assert cfg.api.read_token == "12345"
     with pytest.raises(ConfigError, match="read_token"):
         Config.from_dict({"api": {"token": "same", "read_token": "same"}})
-    from pclink.core import _restart_sections
+    from pcmole.core import _restart_sections
     # the tokens are handed to the running API server on a reload: no restart needed for them
     assert _restart_sections(Config.from_dict({}), Config.from_dict({"api": {"read_token": "x"}})) == []
 
@@ -355,8 +355,8 @@ def test_signature_policy():
     assert judge(package(ACME))[0] and "Acme Ltd" in judge(package(ACME))[1]
     assert not judge(PackageSignatures())[0]   # could not be read at all: that is a "no" (tests/test_fix_security.py)
     # a broken signature or a package that differs from its catalog is refused whatever the settings
-    ok, why = judge(package(ACME, **{"pclink.exe": Signature("invalid", detail="HashMismatch")}))
-    assert not ok and "pclink.exe is not valid" in why
+    ok, why = judge(package(ACME, **{"pcmole.exe": Signature("invalid", detail="HashMismatch")}))
+    assert not ok and "pcmole.exe is not valid" in why
     tampered = package(ACME)
     tampered.catalog_matches = False
     assert not judge(tampered)[0] and "catalog" in judge(tampered)[1]
@@ -369,9 +369,9 @@ def test_signature_policy():
     unchecked = package(ACME, installed=ACME)
     unchecked.catalog_matches = None
     assert not judge(unchecked)[0]
-    assert "could not be checked" in judge(package(ACME, installed=ACME, **{"pclink-agent.exe": Signature()}))[1]
-    one_swapped = package(ACME, installed=ACME, **{"pclink-agent.exe": Signature("valid", **EVIL)})
-    assert not judge(one_swapped)[0] and "pclink-agent.exe" in judge(one_swapped)[1]
+    assert "could not be checked" in judge(package(ACME, installed=ACME, **{"pcmole-agent.exe": Signature()}))[1]
+    one_swapped = package(ACME, installed=ACME, **{"pcmole-agent.exe": Signature("valid", **EVIL)})
+    assert not judge(one_swapped)[0] and "pcmole-agent.exe" in judge(one_swapped)[1]
     # the installer script runs as SYSTEM: it needs the publisher's signature like the executables
     assert "install.ps1 is not signed" in judge(package(ACME, installed=ACME, **{"install.ps1": Signature("unsigned")}))[1]
     assert "Somebody Else" in judge(package(ACME, installed=ACME, **{"install.ps1": Signature("valid", **EVIL)}))[1]
@@ -394,9 +394,9 @@ def test_update_with_a_wrong_signature_is_not_installed(tmp_path, monkeypatch):
     def fake_download(asset, target):
         import zipfile
         with zipfile.ZipFile(target, "w") as zf:
-            for name in ("install.ps1", "pclink.exe", "pclink-agent.exe"):
-                zf.writestr(f"PCLink/{name}", "x")
-            zf.writestr("PCLink/VERSION", "0.4.0\n")   # the package says which version it is
+            for name in ("install.ps1", "pcmole.exe", "pcmole-agent.exe"):
+                zf.writestr(f"pcmole/{name}", "x")
+            zf.writestr("pcmole/VERSION", "0.4.0\n")   # the package says which version it is
 
     def updater(found, **cfg):
         upd = up.SelfUpdate(UpdatesConfig(**cfg), str(tmp_path / "update"), installed="0.3.0", can_install=True,
@@ -405,7 +405,7 @@ def test_update_with_a_wrong_signature_is_not_installed(tmp_path, monkeypatch):
         monkeypatch.setattr(upd, "_run_installer", lambda installer, stage: ran.append(installer))
         upd._check()
         upd._install()
-        return upd.snapshot()["pclink_update_info"]
+        return upd.snapshot()["pcmole_update_info"]
 
     info = updater(package(EVIL, installed=ACME))
     assert info["status"] == "error" and "Somebody Else" in info["error"] and info["signature"] == info["error"].split("failed: ", 1)[1]
@@ -430,18 +430,18 @@ def test_real_signatures_are_read(tmp_path):
     notepad = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "notepad.exe")
     if not os.path.isfile(notepad):
         pytest.skip("no notepad.exe to read a signature from")
-    folder = tmp_path / "PCLink"
+    folder = tmp_path / "PC Mole"
     folder.mkdir()
-    shutil.copy(notepad, folder / "pclink.exe")           # signed by Microsoft
-    (folder / "pclink-agent.exe").write_bytes(b"MZ not a real program")
+    shutil.copy(notepad, folder / "pcmole.exe")           # signed by Microsoft
+    (folder / "pcmole-agent.exe").write_bytes(b"MZ not a real program")
     (folder / "install.ps1").write_text("Write-Host 'hello'\n", encoding="utf-8")
     found = codesign.read_package(str(folder), notepad)
     assert found.installed.valid and "Microsoft" in found.installed.signer and len(found.installed.thumbprint) == 40
-    assert found.files["pclink.exe"].valid and found.files["pclink.exe"].thumbprint == found.installed.thumbprint
-    assert not found.files["pclink-agent.exe"].valid and codesign.CATALOG not in found.files
+    assert found.files["pcmole.exe"].valid and found.files["pcmole.exe"].thumbprint == found.installed.thumbprint
+    assert not found.files["pcmole-agent.exe"].valid and codesign.CATALOG not in found.files
     assert found.catalog_matches is None and found.files["install.ps1"].status == "unsigned"
     ok, why = codesign.judge(found)   # the installed copy is signed, the "update" is not signed throughout
-    assert not ok and "pclink-agent.exe" in why
+    assert not ok and "pcmole-agent.exe" in why
 
 
 # -- shared budgets: Home Assistant passes on the other PCs' usage ---------------------

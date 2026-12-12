@@ -22,9 +22,9 @@ from homeassistant.helpers import area_registry as ar, device_registry as dr, is
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.pclink.api import PclinkBusyError, PclinkClient, PclinkThrottledError
-from custom_components.pclink.const import DOMAIN
-from custom_components.pclink.rollup import RollupHub, build_rollup
+from custom_components.pcmole.api import PcmoleBusyError, PcmoleClient, PcmoleThrottledError
+from custom_components.pcmole.const import DOMAIN
+from custom_components.pcmole.rollup import RollupHub, build_rollup
 
 from conftest import make_catalog
 from test_rollup import add_pc, several_pcs
@@ -50,7 +50,7 @@ async def setup_entry(hass: HomeAssistant, entry_data) -> MockConfigEntry:
 def _announcement(host: str, **props: str) -> ZeroconfServiceInfo:
     return ZeroconfServiceInfo(
         ip_address=ip_address(host), ip_addresses=[ip_address(host)], hostname="family-pc.local.",
-        name="TestPC._pclink._tcp.local.", port=47392, type="_pclink._tcp.local.",
+        name="TestPC._pcmole._tcp.local.", port=47392, type="_pcmole._tcp.local.",
         properties={"id": "testpc", "name": "TestPC", "version": "0.4.0", "path": "/api", **props})
 
 
@@ -60,7 +60,7 @@ def _suggested(form) -> dict:
 
 # -- 1: the "PC moved" repair -----------------------------------------------------------------------
 async def test_moved_repair_keeps_the_entrys_certificate_and_asks_for_the_token(hass: HomeAssistant, fake_client, entry_data) -> None:
-    from custom_components.pclink.repairs import async_create_fix_flow
+    from custom_components.pcmole.repairs import async_create_fix_flow
 
     entry = MockConfigEntry(domain=DOMAIN, unique_id="testpc", title="TestPC",
                             data={**entry_data, "host": "10.0.0.9", "tls": True, "fingerprint": FP})
@@ -91,7 +91,7 @@ async def test_moved_repair_keeps_the_entrys_certificate_and_asks_for_the_token(
 
 
 async def test_an_old_moved_issue_does_not_bring_its_certificate_along(hass: HomeAssistant, fake_client, entry_data) -> None:
-    from custom_components.pclink.repairs import async_create_fix_flow
+    from custom_components.pcmole.repairs import async_create_fix_flow
 
     entry = MockConfigEntry(domain=DOMAIN, unique_id="testpc", title="TestPC", data={**entry_data, "host": "10.0.0.9"})
     entry.add_to_hass(hass)
@@ -114,7 +114,7 @@ async def test_zeroconf_confirm_shows_the_announced_certificate(hass: HomeAssist
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": config_entries.SOURCE_ZEROCONF}, data=_announcement("192.168.1.50"))
     assert "HTTP, not encrypted" in result["description_placeholders"]["security"]
-    strings = json.load(open(os.path.join(ROOT, "custom_components", "pclink", "strings.json"), encoding="utf-8"))
+    strings = json.load(open(os.path.join(ROOT, "custom_components", "pcmole", "strings.json"), encoding="utf-8"))
     assert "{security}" in strings["config"]["step"]["zeroconf_confirm"]["description"]
     for step in (strings["config"]["step"]["reconfigure"], strings["issues"]["pc_moved"]["fix_flow"]["step"]["address"],
                  strings["issues"]["wrong_pc"]["fix_flow"]["step"]["address"]):
@@ -182,7 +182,7 @@ async def test_unload_stops_the_pc_before_its_platforms(hass: HomeAssistant, fak
         seen.append(coordinator.stopped)
         # a catalog with a new entity arriving now must not reach the platforms being torn down
         catalog = make_catalog()
-        catalog["entities"].append({"unique_id": "pclink_testpc_late", "key": "late", "platform": "sensor", "name": "Late", "value": "x"})
+        catalog["entities"].append({"unique_id": "pcmole_testpc_late", "key": "late", "platform": "sensor", "name": "Late", "value": "x"})
         coordinator._handle_message_safely({"type": "entities", **catalog})
         coordinator._apply_catalog(catalog)
         return await original(entry_, platforms)
@@ -213,13 +213,13 @@ def test_rollup_counts_only_todays_minutes_of_an_online_pc() -> None:
 async def test_429_is_a_throttled_error_with_retry_after(hass: HomeAssistant, aioclient_mock) -> None:
     aioclient_mock.get("http://192.168.1.50:47392/api/health", status=429, headers={"Retry-After": "42"},
                        json={"error": "too many wrong tokens; try again in 42 s"})
-    client = PclinkClient(async_get_clientsession(hass), "192.168.1.50", 47392, "wrong")
-    with pytest.raises(PclinkThrottledError) as caught:
+    client = PcmoleClient(async_get_clientsession(hass), "192.168.1.50", 47392, "wrong")
+    with pytest.raises(PcmoleThrottledError) as caught:
         await client.health()
     assert caught.value.retry_after == 42
     # no connection free for token holders: 503 with Retry-After
     aioclient_mock.get("http://192.168.1.50:47392/api/status", status=503, headers={"Retry-After": "5"}, json={"error": "busy"})
-    with pytest.raises(PclinkBusyError) as caught:
+    with pytest.raises(PcmoleBusyError) as caught:
         await client.status()
     assert caught.value.retry_after == 5
 
@@ -241,10 +241,10 @@ async def test_a_throttled_socket_request_falls_back_to_polling(hass: HomeAssist
 
 async def test_flows_say_when_the_pc_throttles(hass: HomeAssistant, fake_client) -> None:
     async def throttled(self):
-        raise PclinkThrottledError("too many", 30)
+        raise PcmoleThrottledError("too many", 30)
 
     async def busy(self):
-        raise PclinkBusyError("busy", 5)
+        raise PcmoleBusyError("busy", 5)
 
     with patch.object(fake_client, "health", throttled):
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
@@ -298,7 +298,7 @@ async def test_refused_peer_usage_backs_off_and_warns_once(hass: HomeAssistant, 
     target = SimpleNamespace(pc_id="den", pc_name="Den", pc={"shared_budget": True}, online=True, users={}, connections=1,
                              entry=SimpleNamespace(entry_id="e1"), async_send=send)
     hub._coordinators["e1"] = target
-    caplog.set_level(logging.DEBUG, logger="custom_components.pclink.rollup")
+    caplog.set_level(logging.DEBUG, logger="custom_components.pcmole.rollup")
     await hub._send_peer_usage("e1", target, {})
     await hub._send_peer_usage("e1", target, {})
     assert hub._peer_retry["e1"][0] == 2

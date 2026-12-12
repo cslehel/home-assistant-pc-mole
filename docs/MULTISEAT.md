@@ -1,7 +1,7 @@
 # Multiseat (ASTER, Hydra Multi-Seat)
 
 Multiseat software lets several people use one PC at the same time, each with
-their own monitor, keyboard and mouse. PC Link supports
+their own monitor, keyboard and mouse. PC Mole supports
 [ASTER](https://www.ibik.ru/) and [Hydra Multi-Seat](https://hydramultiseat.com).
 To Windows, each seat is a normal logon **session** with its own session id,
 so almost everything works the same with either:
@@ -9,7 +9,7 @@ so almost everything works the same with either:
 - **Enumeration.** `WTSEnumerateSessions` returns every session, and each is
   tracked independently. Seen from the service, only the first seat is listed
   as active (station `Console`); every further seat is listed as
-  *disconnected*. PC Link takes such a session as an active seat (see below
+  *disconnected*. PC Mole takes such a session as an active seat (see below
   for how it tells one), and leaves whether it is locked to that seat's agent.
 - **Per-user accounting.** Time is accrued per user from the sessions that
   belong to them. Two children on two seats burn their own budgets in parallel.
@@ -41,7 +41,7 @@ disconnected without that name (switch user) is still a disconnected one.
 ### Hydra Multi-Seat
 
 Hydra gives the sessions of its further seats no telling name. With
-`mode: auto` PC Link checks, at most once a minute, whether Hydra is on: the
+`mode: auto` PC Mole checks, at most once a minute, whether Hydra is on: the
 file `%SystemRoot%\hydra-armed.flag` (present while Hydra's seats are on) or
 its running service `hydra-service`. While it is on, **every** disconnected
 session with a user in it is taken for a seat in use, except remote desktop

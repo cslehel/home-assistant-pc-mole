@@ -9,14 +9,14 @@ from datetime import datetime, timedelta
 import pytest
 import yaml
 
-from pclink import core as core_module
-from pclink import logonblock, power
-from pclink.config import Config
-from pclink.core import MAX_NAMES_PER_DAY, NEVER, Orchestrator
-from pclink.entities import PC_TRIGGERS, USER_TRIGGERS, EntityFactory, SlugRegistry
-from pclink.logonblock import LogonBlocker, NullBlocker, valid_account_name
-from pclink.models import AgentReport, ForegroundInfo, SessionInfo
-from pclink.store import Store
+from pcmole import core as core_module
+from pcmole import logonblock, power
+from pcmole.config import Config
+from pcmole.core import MAX_NAMES_PER_DAY, NEVER, Orchestrator
+from pcmole.entities import PC_TRIGGERS, USER_TRIGGERS, EntityFactory, SlugRegistry
+from pcmole.logonblock import LogonBlocker, NullBlocker, valid_account_name
+from pcmole.models import AgentReport, ForegroundInfo, SessionInfo
+from pcmole.store import Store
 
 NOW = datetime(2026, 9, 28, 12, 0, 0)   # a Monday
 BASE = """
@@ -550,7 +550,7 @@ def test_a_closed_tab_is_not_escalated_by_answers_about_a_window_already_gone():
 
 
 def test_a_child_who_is_an_administrator_is_shown_in_home_assistant():
-    """ALIEN-17-R4: luca's account was in the Administrators group - one UAC "Yes" stops PC Link -
+    """ALIEN-17-R4: luca's account was in the Administrators group - one UAC "Yes" stops PC Mole -
     and nothing said so."""
     orch, sessions, api, _agents = close_setup()
     asked = []
@@ -792,7 +792,7 @@ def test_a_failed_enumeration_is_not_everybody_logged_off():
 
 
 def test_windows_sessions_raises_instead_of_returning_nobody():
-    from pclink.winsessions import SessionQueryError, WindowsSessions
+    from pcmole.winsessions import SessionQueryError, WindowsSessions
 
     class Wts:
         WTSUserName, WTSDomainName = 5, 7

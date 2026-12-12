@@ -8,16 +8,16 @@ from datetime import date, datetime, timedelta
 import pytest
 import yaml
 
-from pclink import rules, store as store_module
-from pclink.activity import ActivityClassifier
-from pclink.config import ActivityConfig, Config, ConfigError, FleetConfig, TimeLimitsConfig
-from pclink.fleet import FleetTracker
-from pclink.models import Activity, AgentReport, ForegroundInfo, SessionInfo
-from pclink.pin import MAX_LOCKOUT_SECONDS, ParentPin, hash_pin, sha256_pin, verify_pin
-from pclink.rules import RuleEngine, closable, focus_allows, rule_matches
-from pclink.store import SCHEMA_VERSION, Store
-from pclink.timekeeper import MAX_FOCUS_MINUTES, TimeKeeper, bedtime_windows
-from pclink.util import NO_LIMIT, domain_from_url, normalize_site, registrable_domain, slugify
+from pcmole import rules, store as store_module
+from pcmole.activity import ActivityClassifier
+from pcmole.config import ActivityConfig, Config, ConfigError, FleetConfig, TimeLimitsConfig
+from pcmole.fleet import FleetTracker
+from pcmole.models import Activity, AgentReport, ForegroundInfo, SessionInfo
+from pcmole.pin import MAX_LOCKOUT_SECONDS, ParentPin, hash_pin, sha256_pin, verify_pin
+from pcmole.rules import RuleEngine, closable, focus_allows, rule_matches
+from pcmole.store import SCHEMA_VERSION, Store
+from pcmole.timekeeper import MAX_FOCUS_MINUTES, TimeKeeper, bedtime_windows
+from pcmole.util import NO_LIMIT, domain_from_url, normalize_site, registrable_domain, slugify
 
 
 def cfg_of(text):
@@ -56,7 +56,7 @@ def test_new_config_fields_and_their_validation(caplog):
                 "api: {tls_cert: c.pem}", "api: {tls_key: k.pem}", "agent: {watchdog_seconds: -1}"):
         with pytest.raises(ConfigError):
             cfg_of(bad)
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         cfg_of("api: {enabled: true, host: 0.0.0.0, token: short}")
     assert "api.token is short" in caplog.text
     assert cfg_of(f"time_limits: {{parent_pin_hash: '{hash_pin('1234', iterations=1000)}'}}").time_limits.has_pin
@@ -65,7 +65,7 @@ def test_new_config_fields_and_their_validation(caplog):
 # -- finding 4: off / no / yes as a limit ---------------------------------------------------
 
 def test_unquoted_off_is_no_limit_and_yes_is_an_error(caplog):
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         cfg = cfg_of("""
 time_limits:
   users:
@@ -81,7 +81,7 @@ time_limits:
         with pytest.raises(ConfigError, match="not a number of minutes"):
             cfg_of(f"time_limits: {{users: [{{name: kid, daily_limit_minutes: {value}}}]}}")
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         assert cfg_of("time_limits: {users: [{name: kid, weekly_limit_minutes: 0}]}").user_policy("kid").weekly_limit_minutes == 0
     assert "no computer time at all" in caplog.text
 
@@ -127,7 +127,7 @@ time_limits:
 
 
 def test_example_config_allows_google_docs_in_focus_mode():
-    from pclink import example_config
+    from pcmole import example_config
     cfg = cfg_of(example_config.EMBEDDED)
     kevin = cfg.user_policy("kevin")
     assert focus_allows(kevin.focus, browsing("https://docs.google.com/document/d/x"))
@@ -142,10 +142,10 @@ time_limits:
   rules: [{name: Docs, sites: [docs.google.com], blocked: true}]
   users: [{name: kid}]
 """
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         cfg_of(text % "uia")
     assert "can never match" not in caplog.text
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         cfg_of(text % "title")
     assert "'docs.google.com' can never match" in caplog.text
 
@@ -169,7 +169,7 @@ def test_invalid_title_pattern_is_a_config_error_and_never_stops_the_classifier(
 def test_default_policy_is_validated_at_load(caplog):
     with pytest.raises(ConfigError, match="default_policy"):
         cfg_of("time_limits: {manage_unknown_users: true, default_policy: {daily_limit_minutes: 60, action: logout}}")
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         cfg_of("time_limits: {default_policy: {action: logout}}")      # not used: a warning is enough
     assert "default_policy is not valid" in caplog.text
 
@@ -190,7 +190,7 @@ def test_one_failing_user_does_not_stop_the_others():
 
 
 def test_retention_tick_and_history_are_brought_into_range(caplog):
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         cfg = cfg_of("""
 storage: {retention_days: 3}
 activity: {history_days: 2}
@@ -218,7 +218,7 @@ time_limits: {tick_seconds: 600, shared_budget: true}
 
 
 def test_pin_kinds_are_checked(caplog):
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         cfg = cfg_of("time_limits: {parent_pin: '1234', pin_required_for: [grants, Unblock, nonsense]}")
     assert cfg.time_limits.pin_required_for == ["grant", "unblock", "nonsense"]
     assert "'grants' is not a kind of action; read as 'grant'" in caplog.text and "guards nothing" in caplog.text
@@ -226,7 +226,7 @@ def test_pin_kinds_are_checked(caplog):
 
 
 def test_pin_hashes_are_checked(caplog):
-    with caplog.at_level(logging.ERROR, logger="pclink.config"):
+    with caplog.at_level(logging.ERROR, logger="pcmole.config"):
         cfg = cfg_of("time_limits: {parent_pin_sha256: abc}")
     assert "not a SHA-256 digest" in caplog.text
     pin = ParentPin(cfg.time_limits)
@@ -245,7 +245,7 @@ def test_a_pin_that_yaml_changed_is_an_error(written):
 
 def test_pins_that_yaml_leaves_alone_still_load(tmp_path, caplog):
     assert Config.from_yaml('time_limits:\n  parent_pin: "0123"\n').time_limits.parent_pin == "0123"
-    with caplog.at_level(logging.WARNING, logger="pclink.config"):
+    with caplog.at_level(logging.WARNING, logger="pcmole.config"):
         assert Config.from_yaml("time_limits:\n  parent_pin: 1234  # the PIN\n").time_limits.parent_pin == "1234"
     assert "not quoted" in caplog.text
     assert Config.from_yaml("time_limits:\n  parent_pin: 0900\n").time_limits.parent_pin == "0900"  # a string to YAML
@@ -590,17 +590,17 @@ def test_this_pc_under_an_earlier_device_id_is_not_a_peer():
 # -- finding 12: what is never closed --------------------------------------------------------
 
 def test_the_agents_name_no_longer_protects_a_program():
-    for name in ("python.exe", "pythonw.exe", "pclink.exe", "pclink-agent.exe", "taskmgr.exe"):
+    for name in ("python.exe", "pythonw.exe", "pcmole.exe", "pcmole-agent.exe", "taskmgr.exe"):
         assert name not in rules.NEVER_CLOSE and closable(name)
     assert not closable("explorer.exe") and not closable("LogonUI.exe") and not closable(None)
     cfg = cfg_of("time_limits: {users: [{name: kid, daily_limit_minutes: 60, focus: {allow_apps: [winword.exe]}}]}")
     policy = cfg.user_policy("kid")
     assert not focus_allows(policy.focus, Activity(category="gaming", app="python.exe"))
-    assert not focus_allows(policy.focus, Activity(category="app", app="pclink-agent.exe"))
+    assert not focus_allows(policy.focus, Activity(category="app", app="pcmole-agent.exe"))
     assert focus_allows(policy.focus, Activity(category="app", app="explorer.exe"))
     engine = RuleEngine(Store(":memory:"))
     now = datetime(2026, 10, 13, 16, 0)
-    game = Activity(category="gaming", app="pclink-agent.exe")
+    game = Activity(category="gaming", app="pcmole-agent.exe")
     assert [d.source for d in engine.tick("kid", policy, now, game, focus_active=True)] == ["focus"]
     # the real agent is told apart by its process id (the orchestrator says so), not by its name
     assert engine.tick("kid", policy, now, game, focus_active=True, agent_foreground=True) == []
@@ -684,7 +684,7 @@ def test_flush_rolls_back_whatever_goes_wrong():
 
 
 def test_schema_version_and_migration_hook(tmp_path, monkeypatch):
-    path = str(tmp_path / "pclink.db")
+    path = str(tmp_path / "pcmole.db")
     store = Store(path)
     assert store._db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     store.set_setting("kid", "bonus:2026-10-13", 600)
@@ -718,7 +718,7 @@ def test_schema_version_and_migration_hook(tmp_path, monkeypatch):
 
 
 def test_failed_migration_changes_nothing(tmp_path, monkeypatch):
-    path = str(tmp_path / "pclink.db")
+    path = str(tmp_path / "pcmole.db")
     Store(path).close()
 
     def broken(db):
@@ -737,11 +737,11 @@ def test_failed_migration_changes_nothing(tmp_path, monkeypatch):
 
 
 def test_corrupt_database_is_moved_aside(tmp_path, caplog):
-    path = tmp_path / "pclink.db"
+    path = tmp_path / "pcmole.db"
     path.write_bytes(b"this is not a database " * 200)
-    with caplog.at_level(logging.ERROR, logger="pclink.store"):
+    with caplog.at_level(logging.ERROR, logger="pcmole.store"):
         store = Store(str(path))
-    assert store.recovered_from and os.path.basename(store.recovered_from).startswith("pclink.db.corrupt-")
+    assert store.recovered_from and os.path.basename(store.recovered_from).startswith("pcmole.db.corrupt-")
     assert open(store.recovered_from, "rb").read().startswith(b"this is not a database")
     assert "is corrupt" in caplog.text
     store.set_setting("kid", "blocked", True)

@@ -10,8 +10,8 @@ import urllib.request
 
 import pytest
 
-from pclink.api import ApiServer
-from pclink.config import ApiConfig
+from pcmole.api import ApiServer
+from pcmole.config import ApiConfig
 
 
 class FakeBackend:
@@ -39,8 +39,8 @@ class FakeBackend:
         return {"ok": data.get("action") != "bad", "error": None if data.get("action") != "bad" else "bad action"}
 
     def api_entities(self):
-        return {"device": {"identifiers": ["pclink_x"], "name": "X"}, "version": "test", "users": {"kevin": {"name": "Kevin", "managed": True}},
-                "entities": [{"unique_id": "pclink_x_cpu", "key": "cpu_percent", "platform": "sensor", "value": "cpu_percent", "source": "pc"}]}
+        return {"device": {"identifiers": ["pcmole_x"], "name": "X"}, "version": "test", "users": {"kevin": {"name": "Kevin", "managed": True}},
+                "entities": [{"unique_id": "pcmole_x_cpu", "key": "cpu_percent", "platform": "sensor", "value": "cpu_percent", "source": "pc"}]}
 
     def api_screenshot(self, user):
         return (b"PNGDATA", "png") if user.lower() == "kevin" else None

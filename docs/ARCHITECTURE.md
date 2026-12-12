@@ -4,14 +4,14 @@
 
 | Process | Runs as | Responsibility |
 |---|---|---|
-| **Service** (`PCLink`) | LocalSystem, session 0 | Time accounting, rules, enforcement, login blocking, telemetry, hardware sensors, Windows Update / devices, power, local API, agent supervision. |
+| **Service** (`pcmole`) | LocalSystem, session 0 | Time accounting, rules, enforcement, login blocking, telemetry, hardware sensors, Windows Update / devices, power, local API, agent supervision. |
 | **Agent** (one per active seat) | the session's user | Foreground window, idle time, lock state, presence signals (controller, display state, screensaver, media), active browser URL, audio / volume, tray icon, and a few harmless actions on request (close an app or tab, set volume, turn the display off or on, take a screenshot). Holds no enforcement power. |
 
 The service cannot observe a user's desktop from session 0, so it launches one
 agent per active session via `CreateProcessAsUser` with that session's token
-(`pclink/launcher.py`). Agents connect back over `127.0.0.1` and authenticate
+(`pcmole/launcher.py`). Agents connect back over `127.0.0.1` and authenticate
 with a one-time token the service generated for that launch
-(`pclink/ipc.py`), so a process in one session cannot impersonate another.
+(`pcmole/ipc.py`), so a process in one session cannot impersonate another.
 The authentication is mutual and the token never travels: the agent sends a
 nonce, the service answers with its own nonce and an HMAC of both made with
 the token, and only after checking it does the agent answer with its HMAC.
@@ -24,7 +24,7 @@ Requests from the service run on a command thread of the agent, never on the
 thread reading the connection; every `close` request gets a `closed` answer
 (`failed bad request` when it could not be read).
 
-## The main loop (`pclink/core.py`)
+## The main loop (`pcmole/core.py`)
 
 Every tick (default 5 s; faster in console mode):
 
@@ -138,7 +138,7 @@ which it stores and keeps (`time_zone_pinned`), so that every day boundary,
 allowed-hours window and bedtime is independent of the PC's time zone setting.
 Only when no zone can be worked out at all is it the PC's local time.
 
-A separate thread (`pclink/updater.py`) looks for new releases and, when asked
+A separate thread (`pcmole/updater.py`) looks for new releases and, when asked
 to, downloads one, checks its checksum and code signature (`codesign.py`) and
 installs it.
 
@@ -199,34 +199,34 @@ The user simulator (`tools/usersim`) is a test tool, not part of the service:
 it runs in the session of a test account and is driven over HTTP. When the
 relay is switched on (admin level, off again after 8 hours),
 `/api/usersim/<user>/...` forwards a request to the simulator in that user's
-session (`pclink/usersim_relay.py`). The relay finds it among the sockets that
+session (`pcmole/usersim_relay.py`). The relay finds it among the sockets that
 listen on 47400-47409 in that session, and checks that it answers `/ping` as
 the simulator. It forwards over 127.0.0.1 without a token: the simulator trusts
-the connection because Windows' TCP table names the PC Link service process as
-its owner. So a test gets PC Link's HTTPS and admin token, and neither the
+the connection because Windows' TCP table names the PC Mole service process as
+its owner. So a test gets PC Mole's HTTPS and admin token, and neither the
 token nor a network port ends up in the user's session.
 
 ## Home Assistant side
 
-Every entity is defined once in `pclink/entities.py` and served as a
-**catalog entry** by the local API (`GET /api/entities`). The **PC Link integration** (`custom_components/pclink`)
+Every entity is defined once in `pcmole/entities.py` and served as a
+**catalog entry** by the local API (`GET /api/entities`). The **PC Mole integration** (`custom_components/pcmole`)
 consumes the catalog: it opens the API's WebSocket for pushed state and events
 (falling back to REST polling), creates one entity per catalog entry
 (`sensor`, `binary_sensor`, `switch`, `number`, `button`, `text`, `camera`),
 sends entity commands as the JSON `set` action, fires every event as
-`pclink_event` (which its device triggers match on) and exposes the JSON
-commands as `pclink.*` actions. New catalog entries (a reloaded config, a new
+`pcmole_event` (which its device triggers match on) and exposes the JSON
+commands as `pcmole.*` actions. New catalog entries (a reloaded config, a new
 user) become entities at runtime, changed ones are updated in place and
 entries that disappeared are removed after ten minutes. The integration keeps
 the last catalog and the PC's MAC address in Home Assistant's storage, so it
 loads with unavailable entities while the PC is off and can wake it
 (Wake-on-LAN is sent by Home Assistant, not through the PC). The PC announces the API with mDNS
-(`pclink/discovery.py`, `_pclink._tcp`) so the config flow can offer it.
+(`pcmole/discovery.py`, `_pcmole._tcp`) so the config flow can offer it.
 
 ## Multi-PC
 
 PCs do not talk to each other. The Home Assistant integration holds every
-PC's state, and `custom_components/pclink/rollup.py` combines them into the
+PC's state, and `custom_components/pcmole/rollup.py` combines them into the
 "all PCs" device (a pure function plus a small hub that listens to each PC's
 coordinator). The device and its entities belong to a config entry of their
 own, which the integration makes (`SOURCE_SYSTEM`) when a second PC is set up
@@ -249,9 +249,9 @@ Designed to stay in the noise on CPU:
   and only walks UI Automation for the URL when the foreground window changes.
 - Statistics are approximate by design: precision is never bought with CPU.
 
-## Storage (`pclink/store.py`)
+## Storage (`pcmole/store.py`)
 
-SQLite in `%ProgramData%\PCLink\pclink.db` (WAL mode). Daily per-user totals,
+SQLite in `%ProgramData%\PC Mole\pcmole.db` (WAL mode). Daily per-user totals,
 per-app, per-site and per-rule seconds, hourly detail (`usage_hourly`: seconds
 per application, game, website and presence state, kept 14 days), HA-set
 overrides (limits, bonus, rollover, bedtime extensions, focus timers, reward
@@ -263,7 +263,7 @@ are written at once.
 ## Files
 
 ```
-pclink/
+pcmole/
   __main__.py     CLI (run, install, harden, check-config, init-config, pin-hash, ...)
   service.py      pywin32 service wrapper + install-time hardening
   core.py         orchestrator / main loop
@@ -298,18 +298,18 @@ pclink/
   hardening.py    service ACL + recovery (tamper resistance), data-folder permissions
   agent/          per-session agent: win_activity, win_presence, coreaudio, media,
                   capture, browser_url, tray, main
-custom_components/pclink/   the Home Assistant integration (HACS)
+custom_components/pcmole/   the Home Assistant integration (HACS)
   api.py          async client for the local API (REST + WebSocket)
   coordinator.py  pushed state, catalog refresh, events, polling fallback
   entity.py       catalog entry -> entity; dynamic entity creation
   sensor.py binary_sensor.py switch.py number.py button.py text.py camera.py
-  update.py       the "PC Link update" entity
-  rollup.py       the "PC Link (all PCs)" device, worked out from every PC's state;
+  update.py       the "PC Mole update" entity
+  rollup.py       the "PC Mole (all PCs)" device, worked out from every PC's state;
                   passes PCs with a shared budget the usage of the other PCs
   button.py       also the Wake-on-LAN button (sent by Home Assistant itself)
   brand/          the integration's icon and logo
   config_flow.py  manual / mDNS discovery / reauth / reconfigure
-  services.py     pclink.* actions (services.yaml, strings.json)
+  services.py     pcmole.* actions (services.yaml, strings.json)
   device_trigger.py diagnostics.py
 tests_ha/         integration tests (pytest-homeassistant-custom-component)
 ```

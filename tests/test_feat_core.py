@@ -9,10 +9,10 @@ from datetime import date, timedelta
 import pytest
 import yaml
 
-from pclink.api import is_admin_command
-from pclink.config import Config
-from pclink.entities import PC_TRIGGERS, USER_TRIGGERS, EntityFactory
-from pclink.models import AgentReport, ForegroundInfo
+from pcmole.api import is_admin_command
+from pcmole.config import Config
+from pcmole.entities import PC_TRIGGERS, USER_TRIGGERS, EntityFactory
+from pcmole.models import AgentReport, ForegroundInfo
 
 from .test_fix_core import BASE, NOW, build, events, report, session, tick, user_state
 
@@ -312,8 +312,8 @@ def test_a_start_from_the_last_good_configuration_is_reported():
 
 
 def test_a_working_configuration_in_the_data_folder_is_remembered(monkeypatch, tmp_path):
-    from pclink import config as config_module
-    from pclink import hardening
+    from pcmole import config as config_module
+    from pcmole import hardening
 
     kept = []
     monkeypatch.setattr(hardening, "remember_good_config", lambda path, folder: kept.append((path, folder)))
@@ -332,8 +332,8 @@ def test_a_working_configuration_in_the_data_folder_is_remembered(monkeypatch, t
 def test_the_update_entity_names_release_notes_and_progress():
     cfg = Config.from_dict(yaml.safe_load("updates: {enabled: true}\n" + BASE))
     factory = EntityFactory(cfg)
-    update = next(e for e in factory.pc_entities({}) if e.object_id == "pclink_update")
-    assert update.spec["release_notes"] == "pclink_update_release_notes" and update.spec["percentage"] == "pclink_update_percentage"
+    update = next(e for e in factory.pc_entities({}) if e.object_id == "pcmole_update")
+    assert update.spec["release_notes"] == "pcmole_update_release_notes" and update.spec["percentage"] == "pcmole_update_percentage"
 
 
 def test_closing_by_name_from_home_assistant_starts_no_escalation():
@@ -351,9 +351,9 @@ def test_closing_by_name_from_home_assistant_starts_no_escalation():
 
 
 @pytest.mark.parametrize("command", [
-    {"action": "run", "name": "backup"}, {"action": "reload"}, {"action": "pclink_update_install"},
+    {"action": "run", "name": "backup"}, {"action": "reload"}, {"action": "pcmole_update_install"},
     {"action": "set", "entity": "cmd_backup", "value": "PRESS"}, {"action": "set", "entity": "reload_config", "value": "PRESS"},
-    {"action": "set", "entity": "pclink_update_install", "value": "PRESS"},
+    {"action": "set", "entity": "pcmole_update_install", "value": "PRESS"},
 ])
 def test_what_the_api_treats_as_admin_is_what_core_runs_as_such(command):
     """The API asks for the admin level for exactly the commands that reach these branches of the

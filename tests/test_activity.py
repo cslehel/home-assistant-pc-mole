@@ -1,6 +1,6 @@
-from pclink.activity import ActivityClassifier
-from pclink.config import ActivityConfig
-from pclink.models import AgentReport, ForegroundInfo
+from pcmole.activity import ActivityClassifier
+from pcmole.config import ActivityConfig
+from pcmole.models import AgentReport, ForegroundInfo
 
 
 def clf(**over):
@@ -59,7 +59,7 @@ def test_regular_app():
 
 
 def test_passive_use_is_not_idle():
-    from pclink.models import MediaInfo
+    from pcmole.models import MediaInfo
     c = clf()
     r = report(name="chrome.exe", domain="youtube.com", idle=999)
     assert c.classify(r).category == "idle"

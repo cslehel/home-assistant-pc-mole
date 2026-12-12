@@ -1,8 +1,8 @@
 import sys
 import types
 
-from pclink.config import ApiConfig
-from pclink.discovery import SERVICE_TYPE, MdnsAdvertiser, lan_addresses
+from pcmole.config import ApiConfig
+from pcmole.discovery import SERVICE_TYPE, MdnsAdvertiser, lan_addresses
 
 
 def test_lan_addresses_for_explicit_and_wildcard_binds():

@@ -31,7 +31,7 @@ switched off (`agent.tray_icon: false` is ignored):
   about time limits.
 - **Notice**: a balloon with `workplace.notice` at the first logon of every
   day, and again whenever the text changes (remembered in
-  `%LOCALAPPDATA%\PCLink\notice.json`).
+  `%LOCALAPPDATA%\PC Mole\notice.json`).
 
 ## Asking for more time
 When the service offers it (a user with a time limit, and
@@ -85,10 +85,10 @@ again; how often a child may ask is decided by the service
 degrades to a no-op and warnings fall back to a system message box.
 
 ## Troubleshooting
-The agent writes its log to `%LOCALAPPDATA%\PCLink\logs\agent-<session>.log`
+The agent writes its log to `%LOCALAPPDATA%\PC Mole\logs\agent-<session>.log`
 in the user's own profile (`tray icon added`, `connected to service`, which
 now-playing source is used). Window titles, web addresses and the text of
-commands are not written to it at the normal log level. `pclink-agent.exe` is
+commands are not written to it at the normal log level. `pcmole-agent.exe` is
 started by the service with a one-time token; started by hand it logs
 "launched without session/token environment" and exits. The agent proves it
 knows that token, and only accepts a service that proves the same (the token

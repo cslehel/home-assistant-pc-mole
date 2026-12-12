@@ -1,4 +1,4 @@
-"""The "PC Link (all PCs)" roll-up device, worked out inside Home Assistant."""
+"""The "PC Mole (all PCs)" roll-up device, worked out inside Home Assistant."""
 from __future__ import annotations
 
 import asyncio
@@ -11,8 +11,8 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.pclink.const import DOMAIN, ROLLUP_UNIQUE_PREFIX
-from custom_components.pclink.rollup import build_rollup, get_hub
+from custom_components.pcmole.const import DOMAIN, ROLLUP_UNIQUE_PREFIX
+from custom_components.pcmole.rollup import build_rollup, get_hub
 
 HOSTS = {"192.168.1.50": ("testpc", "TestPC"), "192.168.1.51": ("den", "Den")}
 
@@ -25,7 +25,7 @@ def several_pcs(fake_client):
             super().__init__(session, host, port, token, *args, **kwargs)
             pc_id, name = HOSTS[host]
             self.health_doc.update(device=pc_id, name=name)
-            self.catalog = json.loads(json.dumps(self.catalog).replace("pclink_testpc_", f"pclink_{pc_id}_").replace("TestPC", name))
+            self.catalog = json.loads(json.dumps(self.catalog).replace("pcmole_testpc_", f"pcmole_{pc_id}_").replace("TestPC", name))
             self.user_state["kevin"].update(date=dt_util.now().date().isoformat(), used_minutes=30 if pc_id == "testpc" else 12.5,
                                             gaming_minutes=5, presence="active")
             if pc_id == "den":
@@ -33,7 +33,7 @@ def several_pcs(fake_client):
                 self.user_state["sarah"] = {"user": "sarah", "name": "Sarah", "status": "active", "logged_in": True,
                                             "used_minutes": 7, "date": dt_util.now().date().isoformat()}
 
-    return patch("custom_components.pclink.PclinkClient", Client)
+    return patch("custom_components.pcmole.PcmoleClient", Client)
 
 
 async def add_pc(hass: HomeAssistant, host: str) -> MockConfigEntry:
@@ -69,7 +69,7 @@ def the_rollup_entry(hass: HomeAssistant):
 
 
 def rollup_device(hass: HomeAssistant):
-    """The "PC Link (all PCs)" device, whichever entry it is listed under; None when there is none."""
+    """The "PC Mole (all PCs)" device, whichever entry it is listed under; None when there is none."""
     devices = dr.async_get(hass)
     return next((d for entry in hass.config_entries.async_entries(DOMAIN)
                  for d in dr.async_entries_for_config_entry(devices, entry.entry_id) if (DOMAIN, "all_pcs") in d.identifiers), None)
@@ -116,26 +116,26 @@ async def test_rollup_of_two_pcs(hass: HomeAssistant, fake_client, entry_data) -
         # the roll-up has an entry of its own, listed once (after the PCs); every PC's entry
         # has that PC's device only (no "2 devices" to expand)
         rollup = the_rollup_entry(hass)
-        assert rollup is not None and rollup.title == "PC Link (all PCs)" and rollup.source == "system"
+        assert rollup is not None and rollup.title == "PC Mole (all PCs)" and rollup.source == "system"
         entities = rollup_entities(hass)
         assert set(entities.values()) == {rollup.entry_id}
         assert {"pcs_online", "pcs_in_use", "any_pc_in_use", "user:kevin:total_minutes_today", "user:kevin:status",
                 "user:kevin:active_on", "user:kevin:logged_in_on", "user:sarah:total_minutes_today"} <= set(entities)
         device = rollup_device(hass)
-        assert device is not None and device.name == "PC Link (all PCs)"
+        assert device is not None and device.name == "PC Mole (all PCs)"
         assert [d.id for d in devices_of(hass, rollup)] == [device.id]
         for pc in (first, second):
             assert [d.name for d in devices_of(hass, pc)] == [pc.title]
-        assert hass.states.get("sensor.pc_link_all_pcs_pcs_online").state == "2"
-        assert hass.states.get("sensor.pc_link_all_pcs_pcs_in_use").attributes["pcs"] == ["Den", "TestPC"]
-        assert hass.states.get("binary_sensor.pc_link_all_pcs_any_pc_in_use").state == "on"
-        total = hass.states.get("sensor.pc_link_all_pcs_kevin_total_time_today")
+        assert hass.states.get("sensor.pc_mole_all_pcs_pcs_online").state == "2"
+        assert hass.states.get("sensor.pc_mole_all_pcs_pcs_in_use").attributes["pcs"] == ["Den", "TestPC"]
+        assert hass.states.get("binary_sensor.pc_mole_all_pcs_any_pc_in_use").state == "on"
+        total = hass.states.get("sensor.pc_mole_all_pcs_kevin_total_time_today")
         assert total.state == "42.5" and total.attributes["per_pc"] == {"TestPC": 30, "Den": 12.5}
         assert total.attributes["remaining_minutes"] == 20 and total.attributes["unit_of_measurement"] == "min"
-        assert hass.states.get("sensor.pc_link_all_pcs_kevin_status_all_pcs").state == "active"
-        assert hass.states.get("sensor.pc_link_all_pcs_kevin_active_on").state == "TestPC"
-        assert hass.states.get("sensor.pc_link_all_pcs_sarah_active_on").state == "Den"
-        assert hass.states.get("binary_sensor.pc_link_all_pcs_kevin_logged_in_anywhere").state == "on"
+        assert hass.states.get("sensor.pc_mole_all_pcs_kevin_status_all_pcs").state == "active"
+        assert hass.states.get("sensor.pc_mole_all_pcs_kevin_active_on").state == "TestPC"
+        assert hass.states.get("sensor.pc_mole_all_pcs_sarah_active_on").state == "Den"
+        assert hass.states.get("binary_sensor.pc_mole_all_pcs_kevin_logged_in_anywhere").state == "on"
         # a push from one PC updates the roll-up; a user nobody knew gets entities
         den = next(c for c in fake_client.instances if c.host == "192.168.1.51")
         users = json.loads(json.dumps(den.user_state))
@@ -144,9 +144,9 @@ async def test_rollup_of_two_pcs(hass: HomeAssistant, fake_client, entry_data) -
         den.ws.push({"type": "hello", "writable": True, "status": den.health_doc})
         den.ws.push({"type": "state", "pc": den.pc_state, "users": users})
         await hass.async_block_till_done()
-        assert float(hass.states.get("sensor.pc_link_all_pcs_kevin_total_time_today").state) == 50
-        assert hass.states.get("sensor.pc_link_all_pcs_tom_status_all_pcs").state == "locked"
-        assert hass.states.get("sensor.pc_link_all_pcs_tom_active_on").state == "none"
+        assert float(hass.states.get("sensor.pc_mole_all_pcs_kevin_total_time_today").state) == 50
+        assert hass.states.get("sensor.pc_mole_all_pcs_tom_status_all_pcs").state == "locked"
+        assert hass.states.get("sensor.pc_mole_all_pcs_tom_active_on").state == "none"
         # the PC's own catalog does not list these entities; that must never get them removed
         coordinator = hass.data[DOMAIN][second.entry_id]
         coordinator._missing.clear()
@@ -169,13 +169,13 @@ async def test_rollup_stays_when_one_of_three_pcs_is_deleted(hass: HomeAssistant
             second = await add_pc(hass, "192.168.1.51")
             await add_pc(hass, "192.168.1.52")
             rollup = the_rollup_entry(hass)
-            assert hass.states.get("sensor.pc_link_all_pcs_pcs_online").state == "3"
+            assert hass.states.get("sensor.pc_mole_all_pcs_pcs_online").state == "3"
             assert await hass.config_entries.async_remove(second.entry_id)
             await hass.async_block_till_done()
             assert the_rollup_entry(hass).entry_id == rollup.entry_id
             assert set(rollup_entities(hass).values()) == {rollup.entry_id}
-            assert hass.states.get("sensor.pc_link_all_pcs_pcs_online").state == "2"
-            assert hass.states.get("sensor.pc_link_all_pcs_kevin_total_time_today").state == "42.5"   # TestPC 30 + Attic 12.5
+            assert hass.states.get("sensor.pc_mole_all_pcs_pcs_online").state == "2"
+            assert hass.states.get("sensor.pc_mole_all_pcs_kevin_total_time_today").state == "42.5"   # TestPC 30 + Attic 12.5
             # a PC's reload does not touch the roll-up; the roll-up's reload brings it back as it was
             assert await hass.config_entries.async_reload(first.entry_id)
             await hass.async_block_till_done()
@@ -183,7 +183,7 @@ async def test_rollup_stays_when_one_of_three_pcs_is_deleted(hass: HomeAssistant
             assert await hass.config_entries.async_reload(rollup.entry_id)
             await hass.async_block_till_done()
             assert get_hub(hass).owner_entry_id == rollup.entry_id
-            assert hass.states.get("sensor.pc_link_all_pcs_pcs_online").state == "2"
+            assert hass.states.get("sensor.pc_mole_all_pcs_pcs_online").state == "2"
     finally:
         HOSTS.pop("192.168.1.52", None)
 
@@ -203,12 +203,12 @@ async def test_rollup_of_an_older_version_moves_to_its_own_entry(hass: HomeAssis
     devices, entities = dr.async_get(hass), er.async_get(hass)
     office = ar.async_get(hass).async_create("Office")
     old_first = devices.async_get_or_create(config_entry_id=first.entry_id, identifiers={(DOMAIN, "all_pcs")},
-                                            name="PC Link (all PCs)")
+                                            name="PC Mole (all PCs)")
     devices.async_update_device(old_first.id, area_id=office.id)
     old_second = devices.async_get_or_create(config_entry_id=second.entry_id, identifiers={(DOMAIN, "all_pcs")},
-                                             name="PC Link (all PCs)")   # the same device before 2026, its own from 2026
+                                             name="PC Mole (all PCs)")   # the same device before 2026, its own from 2026
     legacy = entities.async_get_or_create("sensor", DOMAIN, f"{ROLLUP_UNIQUE_PREFIX}pcs_online", config_entry=second,
-                                          device_id=old_second.id, suggested_object_id="pc_link_all_pcs_pcs_online")
+                                          device_id=old_second.id, suggested_object_id="pc_mole_all_pcs_pcs_online")
     with several_pcs(fake_client):
         for entry in (first, second):   # (newer Home Assistant sets up every entry with the first one)
             if entry.state is ConfigEntryState.NOT_LOADED:
@@ -217,8 +217,8 @@ async def test_rollup_of_an_older_version_moves_to_its_own_entry(hass: HomeAssis
         rollup = the_rollup_entry(hass)
         assert rollup is not None and rollup.state is ConfigEntryState.LOADED
         moved = entities.async_get(legacy.entity_id)
-        assert moved.config_entry_id == rollup.entry_id and moved.entity_id == "sensor.pc_link_all_pcs_pcs_online"
-        assert hass.states.get("sensor.pc_link_all_pcs_pcs_online").state == "2"
+        assert moved.config_entry_id == rollup.entry_id and moved.entity_id == "sensor.pc_mole_all_pcs_pcs_online"
+        assert hass.states.get("sensor.pc_mole_all_pcs_pcs_online").state == "2"
         kept = devices_of(hass, rollup)
         assert [d.id for d in kept] == [old_second.id] and kept[0].area_id == office.id   # one device, the area kept
         assert moved.device_id == old_second.id
@@ -237,7 +237,7 @@ async def test_a_disabled_rollup_entry_stays_disabled(hass: HomeAssistant, fake_
         rollup = the_rollup_entry(hass)
         assert await hass.config_entries.async_set_disabled_by(rollup.entry_id, ConfigEntryDisabler.USER)
         await hass.async_block_till_done()
-        state = hass.states.get("sensor.pc_link_all_pcs_pcs_online")   # gone, or only its restored state is left
+        state = hass.states.get("sensor.pc_mole_all_pcs_pcs_online")   # gone, or only its restored state is left
         assert state is None or state.state == "unavailable"
         assert await hass.config_entries.async_reload(first.entry_id)   # a PC's setup does not make another one
         await hass.async_block_till_done()
@@ -264,7 +264,7 @@ async def test_the_rollup_entry_has_nothing_to_set_up(hass: HomeAssistant, fake_
 
 
 async def test_shared_budget_pcs_are_told_the_usage_of_the_others(hass: HomeAssistant, fake_client, entry_data) -> None:
-    from custom_components.pclink import rollup
+    from custom_components.pcmole import rollup
 
     def sent(client):
         return [c for c in client.commands if c.get("action") == "peer_usage"]
@@ -304,7 +304,7 @@ async def test_shared_budget_pcs_are_told_the_usage_of_the_others(hass: HomeAssi
 
 
 def test_peer_usage_leaves_out_what_has_no_day() -> None:
-    from custom_components.pclink.rollup import peer_usage
+    from custom_components.pcmole.rollup import peer_usage
 
     assert peer_usage({"kevin": {"date": "2026-09-28", "used_minutes": 5, "history": [], "status": "active", "rules": {}},
                        "sarah": {"used_minutes": 9}, "bad": "x"}) == {"kevin": {"date": "2026-09-28", "used_minutes": 5, "history": []}}

@@ -6,12 +6,12 @@ from zoneinfo import ZoneInfo
 import pytest
 import yaml
 
-from pclink.config import Config
-from pclink.models import SessionInfo
-from pclink.store import Store
-from pclink.timekeeper import TimeKeeper, wall_seconds_ahead
-from pclink import util
-from pclink.util import LOCAL_TZ, LocalTimezone, make_clock
+from pcmole.config import Config
+from pcmole.models import SessionInfo
+from pcmole.store import Store
+from pcmole.timekeeper import TimeKeeper, wall_seconds_ahead
+from pcmole import util
+from pcmole.util import LOCAL_TZ, LocalTimezone, make_clock
 
 
 def make_tk(text):

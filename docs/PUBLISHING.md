@@ -1,4 +1,4 @@
-# Publishing PC Link to the HACS default list (Home Assistant Marketplace)
+# Publishing PC Mole to the HACS default list (Home Assistant Marketplace)
 
 A checklist for the maintainer. Since Home Assistant 2026.11, HACS is built into
 Home Assistant as **Settings → Marketplace**. Getting listed there still works
@@ -14,8 +14,8 @@ locked or logged off when time runs out).
 
 - The latest GitHub release is a **full release** (not a draft or a
   pre-release), and its *Tests* and *Windows build* runs are green.
-- `custom_components/pclink/manifest.json`, `pyproject.toml` and
-  `pclink/__init__.py` have the same version as that release.
+- `custom_components/pcmole/manifest.json`, `pyproject.toml` and
+  `pcmole/__init__.py` have the same version as that release.
 - History check (done 2026-11-27): no secrets in any branch or tag. Every
   pushed commit is authored with the GitHub no-reply address
   `70563667+cslehel@users.noreply.github.com`. Before your first public push,
@@ -28,7 +28,7 @@ GitHub → repository → **Settings → General → Danger Zone → Change visi
 Public**, or:
 
 ```bash
-gh repo edit cslehel/home-assistant-pc-link --visibility public --accept-visibility-change-consequences
+gh repo edit cslehel/home-assistant-pc-mole --visibility public --accept-visibility-change-consequences
 ```
 
 The code, the full history, the issues and the releases become visible to
@@ -40,7 +40,7 @@ longer needed and can be removed from `config.yaml` afterwards.
 The repository must have a description and topics, and issues must be enabled:
 
 ```bash
-gh repo edit cslehel/home-assistant-pc-link --enable-issues \
+gh repo edit cslehel/home-assistant-pc-mole --enable-issues \
   --description "Home Assistant integration + Windows service: per-user screen time (multiseat: ASTER, Hydra), presence, telemetry, power control" \
   --add-topic home-assistant --add-topic hacs --add-topic integration \
   --add-topic parental-controls --add-topic screen-time --add-topic multiseat --add-topic windows
@@ -64,7 +64,7 @@ Keep the links of both green runs; the pull request asks for them.
 ## 5. Make a new release after the validations passed
 
 The submission checklist asks for a release made **after** the actions passed.
-Bump the version (e.g. 0.5.1) in `pclink/__init__.py`, `manifest.json` and
+Bump the version (e.g. 0.5.1) in `pcmole/__init__.py`, `manifest.json` and
 `pyproject.toml`, add a CHANGELOG section (e.g. "Hydra confirmed on a real PC"),
 push, then **Actions → Release → Run workflow** (or push the tag `v0.5.1`).
 Check that the release is a full release with the Windows zip attached.
@@ -77,25 +77,25 @@ edit the branch:
 ```bash
 gh repo fork hacs/default --clone
 cd default
-git checkout -b add-pc-link master
+git checkout -b add-pc-mole master
 python - <<'EOF'
 import json
 path = "integration"
 items = json.load(open(path, encoding="utf-8"))
-items.append("cslehel/home-assistant-pc-link")
+items.append("cslehel/home-assistant-pc-mole")
 items = sorted(set(items), key=str.casefold)        # alphabetical, not at the end
 open(path, "w", encoding="utf-8").write(json.dumps(items, indent=2) + "\n")
 EOF
 git diff --stat            # exactly one line added
-git commit -am "Adds new integration [cslehel/home-assistant-pc-link]"
-git push -u origin add-pc-link
+git commit -am "Adds new integration [cslehel/home-assistant-pc-mole]"
+git push -u origin add-pc-mole
 gh pr create --repo hacs/default --base master --fill-first
 ```
 
 Then edit the pull request text so it follows the template
 (`.github/PULL_REQUEST_TEMPLATE.md`): tick each item and add the three links:
 
-- the release: `https://github.com/cslehel/home-assistant-pc-link/releases/tag/v0.5.1`
+- the release: `https://github.com/cslehel/home-assistant-pc-mole/releases/tag/v0.5.1`
 - the HACS action run (from step 4)
 - the hassfest run (from step 4)
 
@@ -119,7 +119,7 @@ the rest of the file (`git diff` shows only your one line).
 ## 8. After the merge
 
 - It shows up in **Settings → Marketplace** within about 8 hours.
-- On your own Home Assistant, install **PC Link** from the Marketplace over the
-  hand-copied `config/custom_components/pclink`, then restart Home Assistant.
+- On your own Home Assistant, install **PC Mole** from the Marketplace over the
+  hand-copied `config/custom_components/pcmole`, then restart Home Assistant.
   Entities and settings are kept, since the domain is the same.
 - Optional: add the Marketplace badge to the README.

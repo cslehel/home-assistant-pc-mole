@@ -11,8 +11,8 @@ import types
 
 import pytest
 
-from pclink import ipc
-from pclink.agent import main as agent_main
+from pcmole import ipc
+from pcmole.agent import main as agent_main
 
 
 def free_port() -> int:
@@ -199,9 +199,9 @@ def test_service_watch_notices_the_end_of_the_process():
 
 
 def test_agent_watches_the_pid_the_launcher_passes(monkeypatch):
-    import pclink.launcher as launcher_src
+    import pcmole.launcher as launcher_src
 
-    assert "PCLINK_SERVICE_PID" in open(launcher_src.__file__, encoding="utf-8").read()
+    assert "PCMOLE_SERVICE_PID" in open(launcher_src.__file__, encoding="utf-8").read()
     assert agent_main.as_int("4242") == 4242 and agent_main.as_int("nonsense") == 0
     assert agent_main.as_int(None, -1) == -1 and agent_main.as_int(True, 5) == 5 and agent_main.as_int(float("nan")) == 0
 
@@ -334,7 +334,7 @@ def test_failing_audio_and_presence_still_give_a_report():
 # -- 7. a held controller button is not activity for ever -----------------------------------------------
 
 def test_gamepad_counts_only_changes():
-    from pclink.agent.win_presence import XINPUT_DEADZONE, gamepad_used
+    from pcmole.agent.win_presence import XINPUT_DEADZONE, gamepad_used
 
     rest = (10, 0x1000, 0, 0, (0, 0, 0, 0))       # A held down
     assert not gamepad_used(None, 10, 0x1000, 0, 0, (0, 0, 0, 0))                 # the first look only records
@@ -350,7 +350,7 @@ def test_gamepad_counts_only_changes():
 # -- 8. waking the display is not somebody at the seat ---------------------------------------------------
 
 def test_injected_wake_up_does_not_reset_idle():
-    from pclink.agent.win_activity import idle_after_injection
+    from pcmole.agent.win_activity import idle_after_injection
 
     # idle for 600 s, the agent injects at tick 1_000_000, Windows records the input at 1_000_005
     assert idle_after_injection(1_000_005, 1_030_000, 1_000_000, 600.0) == pytest.approx(630.0)
@@ -361,7 +361,7 @@ def test_injected_wake_up_does_not_reset_idle():
 
 
 def test_wake_display_remembers_the_injection(monkeypatch):
-    from pclink.agent import win_activity as w
+    from pcmole.agent import win_activity as w
 
     act = w.Win32Activity.__new__(w.Win32Activity)
     act._injected = None
@@ -377,7 +377,7 @@ def test_wake_display_remembers_the_injection(monkeypatch):
 # -- 9. browser address reading ------------------------------------------------------------------------
 
 def test_uia_rests_and_comes_back_with_backoff(monkeypatch):
-    from pclink.agent import browser_url as b
+    from pcmole.agent import browser_url as b
 
     assert b.cooldown_seconds(1) == b.COOLDOWN_SECONDS and b.cooldown_seconds(2) == 2 * b.COOLDOWN_SECONDS
     assert b.cooldown_seconds(50) == b.MAX_COOLDOWN_SECONDS
@@ -397,7 +397,7 @@ def test_uia_rests_and_comes_back_with_backoff(monkeypatch):
 
 
 def test_address_bar_search_never_searches_the_whole_window():
-    from pclink.agent.browser_url import BrowserUrlReader
+    from pcmole.agent.browser_url import BrowserUrlReader
 
     class Element:
         def __init__(self, ctype, cls="", children=(), found=None):
@@ -434,7 +434,7 @@ def test_address_bar_search_never_searches_the_whole_window():
 # -- 10. discovery ---------------------------------------------------------------------------------------
 
 def test_virtual_adapters_are_not_announced():
-    from pclink.discovery import announceable, virtual_adapter
+    from pcmole.discovery import announceable, virtual_adapter
 
     for name in ("vEthernet (WSL)", "vEthernet (Default Switch)", "VirtualBox Host-Only Network", "VMware Network Adapter VMnet8",
                  "Tailscale", "ZeroTier One [8056c2e21c000001]", "Loopback Pseudo-Interface 1", "docker0", "br-1a2b", "lo"):
@@ -471,8 +471,8 @@ def _fake_zeroconf(calls, fail_register=False):
 
 
 def test_announcement_follows_address_changes_and_has_no_version(monkeypatch):
-    from pclink import discovery
-    from pclink.config import ApiConfig
+    from pcmole import discovery
+    from pcmole.config import ApiConfig
 
     calls = []
     monkeypatch.setitem(sys.modules, "zeroconf", _fake_zeroconf(calls))
@@ -491,8 +491,8 @@ def test_announcement_follows_address_changes_and_has_no_version(monkeypatch):
 
 
 def test_failed_registration_closes_zeroconf(monkeypatch):
-    from pclink import discovery
-    from pclink.config import ApiConfig
+    from pcmole import discovery
+    from pcmole.config import ApiConfig
 
     calls = []
     monkeypatch.setitem(sys.modules, "zeroconf", _fake_zeroconf(calls, fail_register=True))
@@ -505,15 +505,15 @@ def test_failed_registration_closes_zeroconf(monkeypatch):
 def test_the_integration_does_not_read_the_version_from_the_announcement():
     import pathlib
 
-    flow = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "pclink" / "config_flow.py"
+    flow = pathlib.Path(__file__).resolve().parents[1] / "custom_components" / "pcmole" / "config_flow.py"
     assert 'props.get("version")' not in flow.read_text(encoding="utf-8")
 
 
 # -- 11 / 13. hardware sensors ---------------------------------------------------------------------------
 
 def test_hardware_backend_is_made_on_the_worker(monkeypatch):
-    from pclink.config import HardwareSensorsConfig
-    from pclink.hwsensors import HardwareSensors
+    from pcmole.config import HardwareSensorsConfig
+    from pcmole.hwsensors import HardwareSensors
 
     hs = HardwareSensors(HardwareSensorsConfig(backend="lhm_http"))
     made_on = []
@@ -534,7 +534,7 @@ def test_hardware_backend_is_made_on_the_worker(monkeypatch):
 
 
 def test_lhm_winring0_versions():
-    from pclink.hwsensors import lhm_uses_winring0
+    from pcmole.hwsensors import lhm_uses_winring0
 
     assert lhm_uses_winring0((0, 9, 4)) is True and lhm_uses_winring0((0, 9, 3, 0)) is True
     assert lhm_uses_winring0((0, 9, 5)) is False and lhm_uses_winring0((1, 0, 0)) is False
@@ -542,7 +542,7 @@ def test_lhm_winring0_versions():
 
 
 def test_duplicate_sensor_names_get_keys_independent_of_order():
-    from pclink.hwsensors import unique_keys
+    from pcmole.hwsensors import unique_keys
 
     bases = ["nvme_temperature_temperature", "cpu_package_temperature", "nvme_temperature_temperature"]
     ids = ["/nvme/1/temperature/0", "/amdcpu/0/temperature/2", "/nvme/0/temperature/0"]
@@ -557,7 +557,7 @@ def test_duplicate_sensor_names_get_keys_independent_of_order():
 
 
 def test_lhm_backend_keys_come_from_identifiers():
-    from pclink.hwsensors import LhmLibBackend
+    from pcmole.hwsensors import LhmLibBackend
 
     class Sensor:
         def __init__(self, ident):
@@ -583,8 +583,8 @@ def test_lhm_backend_keys_come_from_identifiers():
 # -- 12. disk usage is not read on the main loop ---------------------------------------------------------
 
 def test_disk_usage_runs_on_its_own_thread(monkeypatch):
-    from pclink import telemetry
-    from pclink.config import TelemetryConfig
+    from pcmole import telemetry
+    from pcmole.config import TelemetryConfig
 
     cfg = TelemetryConfig()
     cfg.top_processes = 0
@@ -602,7 +602,7 @@ def test_disk_usage_runs_on_its_own_thread(monkeypatch):
 # -- 14. the GPU counter query is rebuilt now and then ---------------------------------------------------
 
 def test_pdh_query_is_rebuilt_every_few_hours():
-    from pclink.gpu import PdhGpu
+    from pcmole.gpu import PdhGpu
 
     from .test_fix_agent import FakePdh
 

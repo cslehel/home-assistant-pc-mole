@@ -9,10 +9,10 @@ from datetime import datetime, timedelta
 import pytest
 import yaml
 
-from pclink.config import Config, ConfigError
-from pclink.core import Orchestrator
-from pclink.ipc import _LineReader
-from pclink.store import Store
+from pcmole.config import Config, ConfigError
+from pcmole.core import Orchestrator
+from pcmole.ipc import _LineReader
+from pcmole.store import Store
 
 from .test_orchestrator import FakeAgentServer, FakeBlocker, FakeSessions, session
 
@@ -64,7 +64,7 @@ class CountingTelemetry:
 def make(text=BASE, api=False, agent=False, storage_dir=None):
     cfg = Config.from_dict(yaml.safe_load(text))
     if storage_dir:
-        cfg.storage.path = os.path.join(storage_dir, "pclink.db")
+        cfg.storage.path = os.path.join(storage_dir, "pcmole.db")
     holder = {"now": datetime(2026, 9, 28, 12, 0, 0)}
     sessions = FakeSessions()
     agent_server = FakeAgentServer() if agent else None
@@ -92,7 +92,7 @@ def test_api_push_refreshes_pc_state():
 
 def test_pin_is_not_logged(caplog):
     orch, *_ = make()
-    with caplog.at_level(logging.INFO, logger="pclink"):
+    with caplog.at_level(logging.INFO, logger="pcmole"):
         orch.api_command({"action": "set", "entity": "parent_pin", "value": "4321"})
         orch.api_command({"action": "pin", "value": "4321"})
         orch.api_command({"action": "bogus", "pin": "4321"})
@@ -243,7 +243,7 @@ def test_line_reader_keeps_working_after_a_timeout():
 
 
 def test_stalled_websocket_client_does_not_block_push():
-    from pclink.api import WS_QUEUE, _WsClient
+    from pcmole.api import WS_QUEUE, _WsClient
 
     a, b = socket.socketpair()  # b never reads
     client = _WsClient(a)
@@ -310,7 +310,7 @@ def test_hourly_usage_is_purged(tmp_path):
 # -- blocking apps / websites from Home Assistant ----------------------------------------------
 
 def test_block_item_names_are_normalised():
-    from pclink.core import normalize_block_item as norm
+    from pcmole.core import normalize_block_item as norm
 
     assert norm("Roblox") == "roblox.exe" and norm(" RobloxPlayerBeta.exe ") == "robloxplayerbeta.exe"
     assert norm(r"C:\Games\My Game.exe") == "my game.exe"

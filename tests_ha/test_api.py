@@ -5,11 +5,11 @@ from typing import Any, Optional
 
 import pytest
 
-from custom_components.pclink.api import (
-    PclinkApiError,
-    PclinkAuthError,
-    PclinkClient,
-    PclinkOutdatedError,
+from custom_components.pcmole.api import (
+    PcmoleApiError,
+    PcmoleAuthError,
+    PcmoleClient,
+    PcmoleOutdatedError,
     user_path,
 )
 
@@ -49,9 +49,9 @@ class _Session:
         return self.answers.get(path, _Response(404, b'{"error": "not found"}'))
 
 
-def _client(answers: dict[str, _Response]) -> tuple[PclinkClient, _Session]:
+def _client(answers: dict[str, _Response]) -> tuple[PcmoleClient, _Session]:
     session = _Session(answers)
-    return PclinkClient(session, "192.168.1.50", 47392, "secret"), session  # type: ignore[arg-type]
+    return PcmoleClient(session, "192.168.1.50", 47392, "secret"), session  # type: ignore[arg-type]
 
 
 def test_user_names_are_percent_encoded() -> None:
@@ -74,14 +74,14 @@ async def test_error_mapping() -> None:
     client, _ = _client({"/api/entities": _Response(500, b'{"error": "boom"}'),
                          "/api/users/kevin/screenshot": _Response(401, b"{}"),
                          "/api/config": _Response(401, b"{}")})
-    with pytest.raises(PclinkApiError) as err:  # a failing PC is not "too old"
+    with pytest.raises(PcmoleApiError) as err:  # a failing PC is not "too old"
         await client.entities()
-    assert not isinstance(err.value, PclinkOutdatedError)
-    with pytest.raises(PclinkAuthError):
+    assert not isinstance(err.value, PcmoleOutdatedError)
+    with pytest.raises(PcmoleAuthError):
         await client.screenshot("kevin")
-    with pytest.raises(PclinkAuthError):
+    with pytest.raises(PcmoleAuthError):
         await client.check_write_auth()
     old, _ = _client({})  # no /api/entities at all: an old service
-    with pytest.raises(PclinkOutdatedError):
+    with pytest.raises(PcmoleOutdatedError):
         await old.entities()
     await old.check_write_auth()  # and no /api/config says nothing about the token

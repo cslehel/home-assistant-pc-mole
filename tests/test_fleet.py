@@ -1,7 +1,7 @@
 from datetime import date
 
-from pclink.config import FleetConfig
-from pclink.fleet import FleetTracker
+from pcmole.config import FleetConfig
+from pcmole.fleet import FleetTracker
 
 
 def make(device="bbb-pc", clock=None):
@@ -106,7 +106,7 @@ def test_made_up_dates_are_ignored():
 
 
 def test_number_of_peers_and_users_is_capped():
-    from pclink.fleet import MAX_PEERS, MAX_USERS_PER_PEER
+    from pcmole.fleet import MAX_PEERS, MAX_USERS_PER_PEER
     t, clock = make()
     for i in range(MAX_PEERS + 20):
         t.update_peers({f"pc{i:03d}": {"users": {}}})

@@ -2,7 +2,7 @@ import textwrap
 
 import pytest
 
-from pclink.config import Config, ConfigError
+from pcmole.config import Config, ConfigError
 
 
 def load(yaml_text):

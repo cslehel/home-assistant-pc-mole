@@ -157,6 +157,6 @@ Presence transitions raise the device triggers *"left the seat"*
 automation can, for example, dim the room when a child walks away from a PC
 that is still running.
 
-All of the decision logic is in `pclink/presence.py` and covered by
+All of the decision logic is in `pcmole/presence.py` and covered by
 `tests/test_presence.py`; the Windows signal collection is in
-`pclink/agent/win_presence.py`.
+`pcmole/agent/win_presence.py`.

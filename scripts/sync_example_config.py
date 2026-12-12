@@ -1,4 +1,4 @@
-"""Copy config.example.yaml into pclink/example_config.py (the embedded fallback).
+"""Copy config.example.yaml into pcmole/example_config.py (the embedded fallback).
 
 Run after editing the example config:  python scripts/sync_example_config.py
 """
@@ -10,7 +10,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 YAML = os.path.join(ROOT, "config.example.yaml")
-PY = os.path.join(ROOT, "pclink", "example_config.py")
+PY = os.path.join(ROOT, "pcmole", "example_config.py")
 
 
 def main() -> int:

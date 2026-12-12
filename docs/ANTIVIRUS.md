@@ -27,12 +27,12 @@ detection *more* likely and hurts your SmartScreen reputation.
 
 1. **Code-sign the executables.** An unsigned executable from an unknown
    publisher is the most common reason for a false positive, and the
-   standalone build is no exception. The build workflow signs `pclink.exe`
-   and `pclink-agent.exe` automatically when you add a code-signing
+   standalone build is no exception. The build workflow signs `pcmole.exe`
+   and `pcmole-agent.exe` automatically when you add a code-signing
    certificate as two repository secrets: `SIGN_PFX_BASE64` (the `.pfx` file,
    base64-encoded) and `SIGN_PFX_PASSWORD`. To sign by hand:
    ```powershell
-   signtool sign /f cert.pfx /p <password> /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 pclink.exe pclink-agent.exe
+   signtool sign /f cert.pfx /p <password> /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 pcmole.exe pcmole-agent.exe
    ```
    An **OV** certificate builds SmartScreen reputation over time; an **EV**
    certificate gives instant SmartScreen trust.
@@ -40,14 +40,14 @@ detection *more* likely and hurts your SmartScreen reputation.
    Signing also protects the self-update: a signed copy only installs an
    update signed by the same publisher. For that `install.ps1` must be
    signed too and the package must contain a signed catalog of all its files
-   (`pclink.cat`); the workflow does both. When signing by hand, do the same
+   (`pcmole.cat`); the workflow does both. When signing by hand, do the same
    as described in
    [DEVELOPMENT.md](DEVELOPMENT.md#building-the-standalone-windows-version)
    or the PC will refuse to update itself to that build. See
    [SECURITY.md](SECURITY.md#code-signature-of-an-update).
 
 2. **Build cleanly.** The standalone build already follows the practices that
-   keep heuristics calm (`packaging/pclink.spec`): a one-folder build instead of
+   keep heuristics calm (`packaging/pcmole.spec`): a one-folder build instead of
    a self-extracting single file, no UPX compression, a Windows version
    resource and an icon, and every build is made from public source by
    GitHub Actions, so anyone can check what went into it.

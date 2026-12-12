@@ -2,8 +2,8 @@ import os
 
 import yaml
 
-from pclink import example_config
-from pclink.config import Config
+from pcmole import example_config
+from pcmole.config import Config
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 

@@ -1,22 +1,22 @@
 #!/usr/bin/env python3
-"""PC Link user simulator - a stand-in for the person at a Windows PC.
+"""PC Mole user simulator - a stand-in for the person at a Windows PC.
 
 It runs in the desktop session of the account under test (a child's account in
 parental mode, an employee's in workplace mode) and, when told to over HTTP,
 does what that person would do: use programs and websites, stop touching the
-keyboard, play sound, lock the screen, try to get around PC Link.  It also
+keyboard, play sound, lock the screen, try to get around PC Mole.  It also
 watches what the person would experience - a program or tab closed, a
 notification or message box, the screen locked, the session ending, the display
 switched off - and keeps it as a timeline.  Built-in scenarios compare that
-timeline with what PC Link's own API reports.
+timeline with what PC Mole's own API reports.
 
 Standard library only: it runs as a script (``python usersim.py``) or as the
-portable ``pclink-usersim.exe`` built by ``tools/usersim/build.py``.
+portable ``pcmole-usersim.exe`` built by ``tools/usersim/build.py``.
 
-    pclink-usersim.exe                      serve on port 47400 (the token is shown)
-    pclink-usersim.exe firewall add         let other PCs reach it (asks for an administrator)
-    pclink-usersim.exe call <verb> ...      talk to a running simulator
-    pclink-usersim.exe selftest             check this PC without serving
+    pcmole-usersim.exe                      serve on port 47400 (the token is shown)
+    pcmole-usersim.exe firewall add         let other PCs reach it (asks for an administrator)
+    pcmole-usersim.exe call <verb> ...      talk to a running simulator
+    pcmole-usersim.exe selftest             check this PC without serving
 
 See tools/usersim/README.md.
 """
@@ -53,16 +53,16 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 VERSION = "1.0.1"
-APP_NAME = "pclink-usersim"
+APP_NAME = "pcmole-usersim"
 DEFAULT_PORT = 47400
 PORT_TRIES = 10
-PCLINK_URLS = ("https://127.0.0.1:47392", "http://127.0.0.1:47392")
+PCMOLE_URLS = ("https://127.0.0.1:47392", "http://127.0.0.1:47392")
 MY_DATA_PORT = 47393
-AGENT_EXE = "pclink-agent.exe"
-SERVICE_NAME = "PCLink"
-FIREWALL_RULE = "PC Link user simulator"
-AUTOSTART_VALUE = "PCLinkUserSim"
-PCLINK_KILL_EXIT_CODE = 15   # psutil's terminate(): how PC Link's agent ends a program
+AGENT_EXE = "pcmole-agent.exe"
+SERVICE_NAME = "pcmole"
+FIREWALL_RULE = "PC Mole user simulator"
+AUTOSTART_VALUE = "PcmoleUserSim"
+PCMOLE_KILL_EXIT_CODE = 15   # psutil's terminate(): how PC Mole's agent ends a program
 MAX_BODY = 1 << 20
 MAX_WAIT = 900.0
 IS_WIN = sys.platform == "win32"
@@ -161,8 +161,8 @@ def exit_meaning(code: Optional[int]) -> str:
         return "still running"
     if code == 0:
         return "exited normally (it was closed, or closed itself)"
-    if code == PCLINK_KILL_EXIT_CODE:
-        return "terminated with exit code 15 - the way PC Link's agent ends a program"
+    if code == PCMOLE_KILL_EXIT_CODE:
+        return "terminated with exit code 15 - the way PC Mole's agent ends a program"
     if code == 1:
         return "terminated with exit code 1 (Task Manager, taskkill /f, the simulator's kill, or an error)"
     unsigned = code & 0xFFFFFFFF
@@ -431,7 +431,7 @@ COUNTERS = ("used_minutes", "gaming_minutes", "browsing_minutes", "weekly_used_m
 
 
 def counter_snapshot(payload: Any, extra: tuple = ()) -> dict:
-    """The numeric counters of a PC Link user payload; ``extra`` are ``(label, path)`` pairs (a program or
+    """The numeric counters of a PC Mole user payload; ``extra`` are ``(label, path)`` pairs (a program or
     site, None while it is not among the user's top entries)."""
     out: dict = {}
     for label, path in [(c, c) for c in COUNTERS] + list(extra):
@@ -445,7 +445,7 @@ def counter_snapshot(payload: Any, extra: tuple = ()) -> dict:
 
 def counter_deltas(before: dict, after: dict) -> dict:
     """The change of every counter in both snapshots.  A program or site that is in the top list on one
-    side only counts from 0 there; one that is in neither is left out (PC Link lists the top N only)."""
+    side only counts from 0 there; one that is in neither is left out (PC Mole lists the top N only)."""
     out = {}
     for k, a in after.items():
         if k not in before or (a is None and before[k] is None):
@@ -460,7 +460,7 @@ def judge(deltas: dict, key: str, want: Any, elapsed_min: float, tolerance: floa
     parts = [k for k in key.split("+") if k]
     missing = [k for k in parts if k not in deltas]
     if not parts or missing:
-        return None, f"{key}: not in PC Link's figures ({', '.join(missing) or 'empty'})"
+        return None, f"{key}: not in PC Mole's figures ({', '.join(missing) or 'empty'})"
     got = sum(deltas[k] for k in parts)
     if want in ("all", "elapsed"):
         target = elapsed_min
@@ -477,7 +477,7 @@ def judge(deltas: dict, key: str, want: Any, elapsed_min: float, tolerance: floa
     return ok, f"{key}: {got:+.1f} min, expected {target:+.1f} \u00b1 {tolerance:.1f}"
 
 
-SECRET_KEYS = ("token", "pclink_token", "pin", "password")
+SECRET_KEYS = ("token", "pcmole_token", "pin", "password")
 
 
 def redact(params: Any) -> Any:
@@ -516,11 +516,11 @@ def tcp_owner(rows: list, local: tuple, remote: tuple) -> Optional[int]:
     return None
 
 
-def relay_url(pclink_base: Optional[str], lan_ip: Optional[str], user: str) -> Optional[str]:
-    """Where PC Link's relay reaches this simulator from other PCs (``https://<ip>:47392/api/usersim/<user>``)."""
-    if not pclink_base:
+def relay_url(pcmole_base: Optional[str], lan_ip: Optional[str], user: str) -> Optional[str]:
+    """Where PC Mole's relay reaches this simulator from other PCs (``https://<ip>:47392/api/usersim/<user>``)."""
+    if not pcmole_base:
         return None
-    u = urllib.parse.urlsplit(pclink_base)
+    u = urllib.parse.urlsplit(pcmole_base)
     host = lan_ip or u.hostname or "127.0.0.1"
     return f"{u.scheme}://{host}:{u.port or 47392}/api/usersim/{urllib.parse.quote(user.lower())}"
 
@@ -1378,7 +1378,7 @@ def service_probe(name: str = SERVICE_NAME) -> dict:
 
 
 def command_exe(command: str) -> str:
-    """The program of a service command line (``"C:\\x\\pclink.exe" service`` -> ``C:\\x\\pclink.exe``)."""
+    """The program of a service command line (``"C:\\x\\pcmole.exe" service`` -> ``C:\\x\\pcmole.exe``)."""
     c = (command or "").strip()
     if c.startswith('"'):
         return c[1:].split('"', 1)[0]
@@ -1434,10 +1434,10 @@ def service_pid(name: str = SERVICE_NAME) -> Optional[int]:
 
 
 class RelayTrust:
-    """Is a connection from PC Link's relay?  Only if Windows says the PC Link service process owns
+    """Is a connection from PC Mole's relay?  Only if Windows says the PC Mole service process owns
     it: a program of the user cannot be that process, so the relay needs no token (and the admin
-    token PC Link checked never reaches this session).  ``extra_pids`` is for a PC Link started by
-    hand (``pclink run``) while developing."""
+    token PC Mole checked never reaches this session).  ``extra_pids`` is for a PC Mole started by
+    hand (``pcmole run``) while developing."""
 
     def __init__(self, enabled: bool = True, extra_pids: tuple = ()):
         self.enabled = enabled
@@ -1527,7 +1527,7 @@ def my_session() -> int:
 class NotificationWatcher:
     """New toast notifications of this user, read from Windows' notification database.
 
-    Tray balloons (how PC Link's agent warns) are turned into toasts by Windows and
+    Tray balloons (how PC Mole's agent warns) are turned into toasts by Windows and
     land there too, as ``NotifyIconGeneratedAumid_...``; they are deleted again a few
     seconds after the banner went away, so this is polled every second."""
 
@@ -1582,11 +1582,11 @@ class NotificationWatcher:
 
 
 # =============================================================================================
-# PC Link's local API
+# PC Mole's local API
 # =============================================================================================
 
-class PCLinkClient:
-    """PC Link's local REST API on this PC (self-signed HTTPS is accepted: it is a test tool)."""
+class PcmoleClient:
+    """PC Mole's local REST API on this PC (self-signed HTTPS is accepted: it is a test tool)."""
 
     def __init__(self, url: Optional[str] = None, token: Optional[str] = None, timeout: float = 10.0):
         self.url = url.rstrip("/") if url else None
@@ -1625,7 +1625,7 @@ class PCLinkClient:
     def base(self) -> Optional[str]:
         if self.url:
             return self.url
-        for url in PCLINK_URLS:
+        for url in PCMOLE_URLS:
             status, _ = self.raw("GET", url + "/api/health", timeout=3)
             if status:
                 self.url = url
@@ -1636,7 +1636,7 @@ class PCLinkClient:
                 timeout: Optional[float] = None) -> tuple:
         base = self.base()
         if not base:
-            return 0, "PC Link's API does not answer on this PC (127.0.0.1:47392)"
+            return 0, "PC Mole's API does not answer on this PC (127.0.0.1:47392)"
         return self.raw(method, base + path, body, self.token if auth else None, timeout)
 
 
@@ -1693,7 +1693,7 @@ def fakeapp_main(argv: list) -> int:
                 w.SetTextColor(hdc, 0x00FFFFFF)
                 old = w.SelectObject(hdc, font)
                 rc.top += max(20, (rc.bottom - rc.top) // 4)
-                text = (f"{exe}\n{window_title(int(hwnd))}\n\nPC Link user simulator - stand-in program\n"
+                text = (f"{exe}\n{window_title(int(hwnd))}\n\nPC Mole user simulator - stand-in program\n"
                         f"pid {os.getpid()}, started {started}")
                 w.DrawTextW(hdc, text, -1, ctypes.byref(rc), 0x1 | 0x10)   # DT_CENTER | DT_WORDBREAK
                 w.SelectObject(hdc, old)
@@ -1738,7 +1738,7 @@ def fakeapp_main(argv: list) -> int:
     wc.lpfnWndProc = proc
     wc.hInstance = hinst
     wc.hCursor = w.LoadCursorW(None, ctypes.c_void_p(32512))
-    wc.lpszClassName = "PCLinkUserSimProgram"
+    wc.lpszClassName = "PcmoleUserSimProgram"
     w.RegisterClassExW(ctypes.byref(wc))
     ex_style = 0x00000008 if args.topmost else 0   # WS_EX_TOPMOST
     if args.fullscreen:
@@ -1797,8 +1797,8 @@ class Options:
     bind: str = "0.0.0.0"
     token: str = ""
     allow: list = field(default_factory=list)
-    pclink_url: Optional[str] = None
-    pclink_token: Optional[str] = None
+    pcmole_url: Optional[str] = None
+    pcmole_token: Optional[str] = None
     agent_name: str = AGENT_EXE
     poll: float = 0.5
     max_hours: float = 12.0
@@ -1963,7 +1963,7 @@ class Simulator:
         self.user = user_name()
         self.host = socket.gethostname()
         self.port = opts.port
-        self.pclink = PCLinkClient(opts.pclink_url, opts.pclink_token)
+        self.pcmole = PcmoleClient(opts.pcmole_url, opts.pcmole_token)
         self.agent_name = opts.agent_name
         self.agent_pids: set = set()
         self.jiggle: Optional[dict] = None
@@ -2106,7 +2106,7 @@ class Simulator:
             t.exit_code, t.ended = int(rc), time.time()
         self.events.add("process_exit", id=t.id, name=t.name, pid=t.pid, exit_code=int(rc), meaning=exit_meaning(rc),
                         after_s=round(t.ended - t.started, 1), by_simulator=t.closing,
-                        killed_by_pclink=int(rc) == PCLINK_KILL_EXIT_CODE)
+                        killed_by_pcmole=int(rc) == PCMOLE_KILL_EXIT_CODE)
 
     def _read_fake_events(self, t: Tracked) -> None:
         with self.lock:
@@ -2188,16 +2188,16 @@ class Simulator:
         self.events.add("human_input", count=count, first=fmt_time(first), last=fmt_time(last),
                         first_t=round(first, 3), last_t=round(last, 3),
                         foreground=window_info(foreground_window()).get("exe"),
-                        note="input the simulator did not make: someone uses this PC (or PC Link pressed a key "
+                        note="input the simulator did not make: someone uses this PC (or PC Mole pressed a key "
                              "or woke the display)")
 
-    def _humans_besides_pclink(self, seq0: int, run: "ScenarioRun") -> list:
-        """The ``human_input`` since ``seq0``, less input at the moment PC Link closed something started here:
+    def _humans_besides_pcmole(self, seq0: int, run: "ScenarioRun") -> list:
+        """The ``human_input`` since ``seq0``, less input at the moment PC Mole closed something started here:
         the agent closes a tab with Ctrl+W, which is input as far as Windows can tell."""
         acts = [e for e in self.events.query(seq0, {"kind": ["window_closed", "title_changed", "process_exit"]})
                 if (e["kind"] == "window_closed" and not e.get("by_simulator"))
                 or (e["kind"] == "title_changed" and e.get("page_changed"))
-                or (e["kind"] == "process_exit" and e.get("killed_by_pclink"))]
+                or (e["kind"] == "process_exit" and e.get("killed_by_pcmole"))]
         humans = []
         for e in self.events.query(seq0, {"kind": "human_input"}):
             first, last = e.get("first_t", e["t"]), e.get("last_t", e["t"])
@@ -2205,8 +2205,8 @@ class Simulator:
             if near is None:
                 humans.append(e)
             else:
-                run.note(f"input at {str(e.get('first') or e['at'])[11:19]}, as PC Link closed {near.get('name')!r}: "
-                         "taken for PC Link's own keystroke (Ctrl+W), not for a person")
+                run.note(f"input at {str(e.get('first') or e['at'])[11:19]}, as PC Mole closed {near.get('name')!r}: "
+                         "taken for PC Mole's own keystroke (Ctrl+W), not for a person")
         return humans
 
     def _check_dialogs(self) -> None:
@@ -2224,7 +2224,7 @@ class Simulator:
             title = window_title(hwnd)
             self._dialogs[hwnd] = (now, title)
             self.events.add("dialog", hwnd=hwnd, pid=pid, process=proc, title=title, text=control_texts(hwnd),
-                            from_pclink=proc.lower().startswith("pclink"))
+                            from_pcmole=proc.lower().startswith("pcmole"))
         for hwnd in [h for h in self._dialogs if h not in current]:
             t0, title = self._dialogs.pop(hwnd)
             self.events.add("dialog_closed", hwnd=hwnd, title=title, after_s=round(now - t0, 1))
@@ -2297,9 +2297,9 @@ class Simulator:
         wc.cbSize = ctypes.sizeof(WNDCLASSEXW)
         wc.lpfnWndProc = self._session_proc
         wc.hInstance = hinst
-        wc.lpszClassName = "PCLinkUserSimSession"
+        wc.lpszClassName = "PcmoleUserSimSession"
         w.RegisterClassExW(ctypes.byref(wc))
-        hwnd = w.CreateWindowExW(0, wc.lpszClassName, "PC Link user simulator", 0, 0, 0, 0, 0, None, None, hinst, None)
+        hwnd = w.CreateWindowExW(0, wc.lpszClassName, "PC Mole user simulator", 0, 0, 0, 0, 0, None, None, hinst, None)
         if not hwnd:
             self.events.add("error", where="session window", error=win_error())
             return
@@ -2457,13 +2457,13 @@ class Simulator:
             self.audio_playing = False
 
     def me(self) -> tuple:
-        """``(key, payload, why)``: this user in PC Link's state (matched by session, then by name)."""
-        status, users = self.pclink.request("GET", "/api/users")
+        """``(key, payload, why)``: this user in PC Mole's state (matched by session, then by name)."""
+        status, users = self.pcmole.request("GET", "/api/users")
         if status == 0:
             return None, None, str(users)
         if status in (401, 403):
-            return None, None, (f"PC Link refused to read the users (HTTP {status}); give the simulator a PC Link "
-                                "token: configure pclink_token=...")
+            return None, None, (f"PC Mole refused to read the users (HTTP {status}); give the simulator a PC Mole "
+                                "token: configure pcmole_token=...")
         if status != 200 or not isinstance(users, dict):
             return None, None, f"HTTP {status}: {str(users)[:200]}"
         for key, payload in users.items():
@@ -2473,7 +2473,7 @@ class Simulator:
                     return key, payload, ""
         if self.user.lower() in users:
             return self.user.lower(), users[self.user.lower()], ""
-        return None, None, f"no user with session {self.session_id} in PC Link's state (users: {', '.join(users) or 'none'})"
+        return None, None, f"no user with session {self.session_id} in PC Mole's state (users: {', '.join(users) or 'none'})"
 
     def poll_me(self, run: ScenarioRun, predicate: Callable, timeout: float, every: float = 2.0) -> tuple:
         """Read this user's state until ``predicate`` holds: ``(payload, seconds)``, or ``(last, None)``."""
@@ -2492,8 +2492,8 @@ class Simulator:
                 return last, None
             run.sleep(every)
 
-    def pclink_mode(self) -> Optional[str]:
-        status, st = self.pclink.request("GET", "/api/status")
+    def pcmole_mode(self) -> Optional[str]:
+        status, st = self.pcmole.request("GET", "/api/status")
         if status == 200 and isinstance(st, dict):
             return st.get("mode") or "parental"
         return None
@@ -2535,7 +2535,7 @@ class Simulator:
                 self._jiggle_wake.set()
                 self._release_all_keys()
                 self._report_human_input(now_anyway=True)
-                humans = self._humans_besides_pclink(seq_start, run)
+                humans = self._humans_besides_pcmole(seq_start, run)
                 if humans:
                     run.data["human_input"] = [{"at": e["at"], "count": e.get("count"), "in": e.get("foreground")}
                                                for e in humans]
@@ -2557,7 +2557,7 @@ class Simulator:
     @action("status", logged=False)
     def act_status(self, p: dict) -> dict:
         """Who and where the simulator is, what is in front, idle time, lock and display state,
-        what it started and is doing, PC Link's agent and API."""
+        what it started and is doing, PC Mole's agent and API."""
         fg = foreground_window()
         desktop = input_desktop()
         return {"app": APP_NAME, "version": VERSION, "user": self.user, "host": self.host, "session": self.session_id,
@@ -2570,7 +2570,7 @@ class Simulator:
                 "held_keys": [v[0] for v in self.held.values()],
                 "tracked": [t.to_dict() for t in self.tracked.values() if t.alive],
                 "agent": {"name": self.agent_name, "pids": sorted(self.agent_pids)},
-                "pclink": {"url": self.pclink.url, "token": bool(self.pclink.token)},
+                "pcmole": {"url": self.pcmole.url, "token": bool(self.pcmole.token)},
                 "notifications": self.notifications.error or "watched",
                 "scenarios": {r.id: r.state for r in self.scenarios.values()},
                 "screen": dict(zip(("x", "y", "width", "height"), screen_rect())),
@@ -2586,7 +2586,7 @@ class Simulator:
                          "GET /screenshot?scale=0.5": "PNG of the screen", "POST /do": '{"action": "...", ...}',
                          "GET|POST /do/<action>": "an action, parameters in the query or body",
                          "POST /scenario": '{"name": "...", "wait": true, ...}', "GET /scenario?id=s1": "its result",
-                         "GET|POST /pclink/<path>": "PC Link's local API, with the configured token"}}
+                         "GET|POST /pcmole/<path>": "PC Mole's local API, with the configured token"}}
 
     @action("events", logged=False)
     def act_events(self, p: dict) -> dict:
@@ -2679,7 +2679,7 @@ class Simulator:
 
     @action("hold_key")
     def act_hold_key(self, p: dict) -> dict:
-        """Hold a key down (Shift, Alt, Win: PC Link does not close a tab while one is held):
+        """Hold a key down (Shift, Alt, Win: PC Mole does not close a tab while one is held):
         key=shift [seconds=30, at most 600]. release_keys lets go early."""
         key = _str(p, "key", "shift") or "shift"
         vk = key_code(key)
@@ -2701,8 +2701,8 @@ class Simulator:
     def act_fake_app(self, p: dict) -> dict:
         """Start a stand-in program with any name: name=RobloxPlayerBeta.exe [title=Roblox] [fullscreen=false]
         [audio=false volume=0.05 freq=440] [dir=steamapps/common/Game] [focus=true] [topmost=false]
-        [background=false: minimized, never in front - music behind homework] [ignore_close=false] [wait=20]. It is a copy of the simulator under that name, so PC Link sees a
-        program of that name with that window title. Its end is an event; exit code 15 = PC Link ended it."""
+        [background=false: minimized, never in front - music behind homework] [ignore_close=false] [wait=20]. It is a copy of the simulator under that name, so PC Mole sees a
+        program of that name with that window title. Its end is an event; exit code 15 = PC Mole ended it."""
         name = valid_exe_name(_str(p, "name", required=True))
         title = _str(p, "title", None) or os.path.splitext(name)[0]
         if len(title) > 500:
@@ -2799,7 +2799,7 @@ class Simulator:
     def act_open_url(self, p: dict) -> dict:
         """Open a website in a new browser window: url=youtube.com [browser=edge|chrome|firefox|brave|opera|
         vivaldi|default|C:\\path\\browser.exe] [private=false] [focus=true] [wait=20]. The window is tracked:
-        window_closed / title_changed events show PC Link closing the tab (Ctrl+W) or the browser."""
+        window_closed / title_changed events show PC Mole closing the tab (Ctrl+W) or the browser."""
         url = check_url(p.get("url"))
         kind = (_str(p, "browser", "edge") or "edge").lower()
         if kind == "default":
@@ -2933,7 +2933,7 @@ class Simulator:
 
     @action("kill_agent")
     def act_kill_agent(self, p: dict) -> dict:
-        """End PC Link's agent in this session, as a child could with Task Manager."""
+        """End PC Mole's agent in this session, as a child could with Task Manager."""
         self._check_agent()
         if not self.agent_pids:
             raise UsageError(f"no {self.agent_name} runs in this session")
@@ -2946,7 +2946,7 @@ class Simulator:
 
     @action("suspend_agent")
     def act_suspend_agent(self, p: dict) -> dict:
-        """Freeze PC Link's agent (it stops reporting but keeps running) for seconds=90, then let it go on."""
+        """Freeze PC Mole's agent (it stops reporting but keeps running) for seconds=90, then let it go on."""
         self._check_agent()
         if not self.agent_pids:
             raise UsageError(f"no {self.agent_name} runs in this session")
@@ -2967,7 +2967,7 @@ class Simulator:
 
     @action("timezone")
     def act_timezone(self, p: dict) -> dict:
-        """Change the time zone, which standard users may do (PC Link flags it as tampering):
+        """Change the time zone, which standard users may do (PC Mole flags it as tampering):
         set="Pacific Standard Time" | restore=true. The original is restored when the simulator stops."""
         before = self._tz_get()
         if _bool(p, "restore", False):
@@ -3008,34 +3008,34 @@ class Simulator:
 
     @action("configure")
     def act_configure(self, p: dict) -> dict:
-        """Settings: pclink_url=https://127.0.0.1:47392 pclink_token=... agent_name=pclink-agent.exe poll=0.5.
+        """Settings: pcmole_url=https://127.0.0.1:47392 pcmole_token=... agent_name=pcmole-agent.exe poll=0.5.
         The token stays in memory only."""
-        if "pclink_url" in p:
-            self.pclink.url = (_str(p, "pclink_url", "") or "").rstrip("/") or None
-        if "pclink_token" in p:
-            self.pclink.token = _str(p, "pclink_token", None)
+        if "pcmole_url" in p:
+            self.pcmole.url = (_str(p, "pcmole_url", "") or "").rstrip("/") or None
+        if "pcmole_token" in p:
+            self.pcmole.token = _str(p, "pcmole_token", None)
         if p.get("agent_name"):
             self.agent_name = str(p["agent_name"])
             self.agent_pids = set()
             self._check_agent()
         if p.get("poll"):
             self.opts.poll = _num(p, "poll", 0.5, 0.1, 10)
-        return {"pclink_url": self.pclink.url or self.pclink.base(), "pclink_token": bool(self.pclink.token),
+        return {"pcmole_url": self.pcmole.url or self.pcmole.base(), "pcmole_token": bool(self.pcmole.token),
                 "agent_name": self.agent_name, "poll": self.opts.poll}
 
-    @action("pclink", logged=False)
-    def act_pclink(self, p: dict) -> dict:
-        """Call PC Link's local API from this seat: path=/api/status [method=GET] [body={...}] [auth=true]."""
+    @action("pcmole", logged=False)
+    def act_pcmole(self, p: dict) -> dict:
+        """Call PC Mole's local API from this seat: path=/api/status [method=GET] [body={...}] [auth=true]."""
         path = _str(p, "path", "/api/status") or "/api/status"
         if not path.startswith("/"):
             path = "/" + path
-        status, body = self.pclink.request(_str(p, "method", "GET") or "GET", path, p.get("body"),
+        status, body = self.pcmole.request(_str(p, "method", "GET") or "GET", path, p.get("body"),
                                            auth=_bool(p, "auth", True))
         return {"ok": 200 <= status < 300, "status": status, "body": body}
 
     @action("me", logged=False)
     def act_me(self, p: dict) -> dict:
-        """This user in PC Link's state: [fields=presence,activity,used_minutes,...] (default: all)."""
+        """This user in PC Mole's state: [fields=presence,activity,used_minutes,...] (default: all)."""
         key, payload, why = self.me()
         if key is None:
             return {"ok": False, "error": why}
@@ -3110,37 +3110,37 @@ def _active(run: ScenarioRun, every: float = 5.0) -> None:
     run.do("activity", {"mode": "active", "every": every})
 
 
-def _pclink_events_since(sim: Simulator, t0: float, user: Optional[str] = None) -> tuple:
+def _pcmole_events_since(sim: Simulator, t0: float, user: Optional[str] = None) -> tuple:
     q = f"/api/events?n=300&since={t0 - 2:.3f}"
     if user:
         q += "&user=" + urllib.parse.quote(user)
-    status, evs = sim.pclink.request("GET", q)
+    status, evs = sim.pcmole.request("GET", q)
     return status, evs if isinstance(evs, list) else []
 
 
 def _check_close_logged(sim: Simulator, run: ScenarioRun, t0: float, user: Optional[str], program: str,
                         expect: bool) -> None:
-    status, evs = _pclink_events_since(sim, t0, user)
+    status, evs = _pcmole_events_since(sim, t0, user)
     if status != 200:
-        run.check("PC Link's event log", None, f"not readable (HTTP {status})")
+        run.check("PC Mole's event log", None, f"not readable (HTTP {status})")
         return
     hits = [e for e in evs if e.get("kind") in ("app_close", "app_close_failed")
             and program.lower() in str(e.get("detail", "")).lower()]
     shown = "; ".join(f"{e.get('kind')}: {e.get('detail')}" for e in hits[:5])
     if expect:
-        run.check("PC Link logged the close (app_close)", bool(hits), shown or "no app_close event for it")
+        run.check("PC Mole logged the close (app_close)", bool(hits), shown or "no app_close event for it")
     else:
-        run.check("PC Link logged no close", not hits, shown or "none")
-    run.data["pclink_events"] = evs[:40]
+        run.check("PC Mole logged no close", not hits, shown or "none")
+    run.data["pcmole_events"] = evs[:40]
 
 
-PCLINK_NOTIFY_REPEAT_SECONDS = 30.0   # PC Link shows the same rule's message at most this often (rules.py)
+PCMOLE_NOTIFY_REPEAT_SECONDS = 30.0   # PC Mole shows the same rule's message at most this often (rules.py)
 
 
 def _user_feedback(sim: Simulator, run: ScenarioRun, seq0: int, required: bool, wait: float = 6.0,
                    t0: Optional[float] = None) -> list:
-    """What the user was shown since ``seq0``.  PC Link's message may come a moment after the close, and
-    notifications are read once a second: when one is required, it gets ``wait`` seconds more.  PC Link
+    """What the user was shown since ``seq0``.  PC Mole's message may come a moment after the close, and
+    notifications are read once a second: when one is required, it gets ``wait`` seconds more.  PC Mole
     repeats the same message at most every 30 seconds: with one shown that shortly before ``t0`` (the
     scenario's start), nothing new is what is expected - not tested, rather than a warning."""
     end = time.monotonic() + (wait if required else 0.0)
@@ -3153,10 +3153,10 @@ def _user_feedback(sim: Simulator, run: ScenarioRun, seq0: int, required: bool, 
     run.data["user_was_shown"] = told
     if required and not told and t0 is not None:
         before = [e for e in sim.events.query(0, {"kind": ["notification", "dialog"]})
-                  if e["seq"] <= seq0 and t0 - PCLINK_NOTIFY_REPEAT_SECONDS - 5 <= e["t"] <= t0]
+                  if e["seq"] <= seq0 and t0 - PCMOLE_NOTIFY_REPEAT_SECONDS - 5 <= e["t"] <= t0]
         if before:
             run.check("the user was told (notification or message box)", None,
-                      f"nothing new - PC Link repeats a message at most every {PCLINK_NOTIFY_REPEAT_SECONDS:g} s, "
+                      f"nothing new - PC Mole repeats a message at most every {PCMOLE_NOTIFY_REPEAT_SECONDS:g} s, "
                       f"and showed {before[-1].get('title')!r} at {before[-1]['at'][11:19]}")
             return told
     if required:
@@ -3167,33 +3167,33 @@ def _user_feedback(sim: Simulator, run: ScenarioRun, seq0: int, required: bool, 
 
 @scenario("smoke")
 def sc_smoke(sim: Simulator, run: ScenarioRun, p: dict) -> None:
-    """Is everything in place? The session, PC Link's agent and API, this user in PC Link's state,
+    """Is everything in place? The session, PC Mole's agent and API, this user in PC Mole's state,
     presence turning active with input, and the program in front being seen. [timeout=45] About a minute."""
     timeout = _num(p, "timeout", 45, 5, 300)
     run.check("runs in a user's desktop session", bool(sim.session_id), f"session {sim.session_id}, user {sim.user}")
     sim._check_agent()
-    run.check("PC Link's agent runs in this session", bool(sim.agent_pids),
+    run.check("PC Mole's agent runs in this session", bool(sim.agent_pids),
               f"{sim.agent_name}: {sorted(sim.agent_pids) or 'not running'}")
-    base = sim.pclink.base()
-    run.check("PC Link's API answers on this PC", base is not None,
-              base or "nothing on 127.0.0.1:47392 (api.enabled? another port: configure pclink_url=...)")
+    base = sim.pcmole.base()
+    run.check("PC Mole's API answers on this PC", base is not None,
+              base or "nothing on 127.0.0.1:47392 (api.enabled? another port: configure pcmole_url=...)")
     key = None
     if base:
-        status, health = sim.pclink.request("GET", "/api/health", auth=False)
-        if status == 401 and sim.pclink.token:
+        status, health = sim.pcmole.request("GET", "/api/health", auth=False)
+        if status == 401 and sim.pcmole.token:
             # workplace mode (or api.read_token): every read needs a token, also from this PC
-            status, health = sim.pclink.request("GET", "/api/health")
+            status, health = sim.pcmole.request("GET", "/api/health")
         ok = status == 200 and isinstance(health, dict) and bool(health.get("ok"))
         run.check("API health", ok, f"HTTP {status}: version {dig(health, 'version')}, degraded "
                                     f"{dig(health, 'degraded')}, tick failures {dig(health, 'tick_failures')}")
         if isinstance(health, dict):
-            run.data["pclink_version"] = health.get("version")
+            run.data["pcmole_version"] = health.get("version")
             if health.get("degraded"):
                 run.check("the service is not degraded", False, json.dumps(health)[:800])
-        run.data["mode"] = sim.pclink_mode()
-        run.note(f"PC Link mode: {run.data['mode'] or 'unknown (the API refused /api/status without a token)'}")
+        run.data["mode"] = sim.pcmole_mode()
+        run.note(f"PC Mole mode: {run.data['mode'] or 'unknown (the API refused /api/status without a token)'}")
         key, payload, why = sim.me()
-        run.check("this user is in PC Link's state", key is not None, why or f"as {key!r}, managed={payload.get('managed')}")
+        run.check("this user is in PC Mole's state", key is not None, why or f"as {key!r}, managed={payload.get('managed')}")
         if payload:
             run.data["managed"] = payload.get("managed")
     _active(run)
@@ -3206,19 +3206,19 @@ def sc_smoke(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     run.check("a program can be started and brought to the front", bool(res.get("ok") and res.get("focused")), brief(res))
     if res.get("ok") and res.get("hwnd") and key:
         payload, took = sim.poll_me(run, lambda u: (u.get("app") or "").lower() == "usersim-probe.exe", timeout)
-        run.check("PC Link sees the program in front", took is not None,
+        run.check("PC Mole sees the program in front", took is not None,
                   f"after {took} s, activity {dig(payload, 'activity')}" if took is not None else
-                  f"PC Link shows app={dig(payload, 'app')!r}, activity={dig(payload, 'activity')!r}")
+                  f"PC Mole shows app={dig(payload, 'app')!r}, activity={dig(payload, 'activity')!r}")
 
 
 @scenario("classify")
 def sc_classify(sim: Simulator, run: ScenarioRun, p: dict) -> None:
-    """What PC Link makes of programs and websites: puts each in front for a while and records PC Link's
+    """What PC Mole makes of programs and websites: puts each in front for a while and records PC Mole's
     activity, app, domain (and in workplace mode whether it counts as work). [items=[{"app": "x.exe",
     "title": "...", "fullscreen": false, "expect": "gaming"} | {"url": "...", "expect": "browsing"}]]
     [seconds=8 each] [browser=edge]. The default items check the games list, a window-title pattern, the
     full-screen heuristic, an ordinary program, a full-screen media player and a website; their expectations
-    are PC Link's defaults (a warning, not a failure, when the configuration differs)."""
+    are PC Mole's defaults (a warning, not a failure, when the configuration differs)."""
     items = p.get("items") or [
         {"app": "RobloxPlayerBeta.exe", "title": "Roblox", "expect": "gaming", "why": "the games list"},
         {"app": "usersim-blocks.exe", "title": "Minecraft 1.21.4", "expect": "gaming", "why": "title pattern ^Minecraft"},
@@ -3236,7 +3236,7 @@ def sc_classify(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     if not key:
         run.check("this user's state can be read", False, why)
         return
-    mode = sim.pclink_mode()
+    mode = sim.pcmole_mode()
     rows = []
     _active(run, 4)
     for item in items:
@@ -3271,19 +3271,19 @@ def sc_classify(sim: Simulator, run: ScenarioRun, p: dict) -> None:
                     "title_published": dig(payload, "activity_details.title")})
         ended = sim.events.query(seq0, {"kind": ["process_exit", "window_closed"], "id": res["id"]})
         if ended:
-            row["closed_by_pclink_after_s"] = ended[0].get("after_s")
+            row["closed_by_pcmole_after_s"] = ended[0].get("after_s")
         rows.append(row)
         if item.get("expect") and took is not None:
             run.check(f"{label}: activity {item['expect']} ({item.get('why') or 'expected'})",
-                      payload.get("activity") == item["expect"], f"PC Link says {payload.get('activity')!r}",
+                      payload.get("activity") == item["expect"], f"PC Mole says {payload.get('activity')!r}",
                       severity="warn")
         elif took is None and not row["in_front"]:
-            run.check(f"{label}: seen by PC Link", None, f"not tested: {row.get('front_was')!r} had the front "
+            run.check(f"{label}: seen by PC Mole", None, f"not tested: {row.get('front_was')!r} had the front "
                       "(someone using the PC?)")
         elif took is None:
-            run.check(f"{label}: seen by PC Link", False,
-                      f"PC Link shows app={payload.get('app')!r} domain={payload.get('domain')!r}"
-                      + (f"; closed after {row.get('closed_by_pclink_after_s')} s" if ended else ""), severity="warn")
+            run.check(f"{label}: seen by PC Mole", False,
+                      f"PC Mole shows app={payload.get('app')!r} domain={payload.get('domain')!r}"
+                      + (f"; closed after {row.get('closed_by_pcmole_after_s')} s" if ended else ""), severity="warn")
         if mode == "workplace" and dig(payload, "activity_details.title"):
             run.check(f"{label}: no window title published (workplace)", False, dig(payload, "activity_details.title"))
         run.do("close", {"id": res["id"]})
@@ -3294,7 +3294,7 @@ def sc_classify(sim: Simulator, run: ScenarioRun, p: dict) -> None:
 
 @scenario("measure")
 def sc_measure(sim: Simulator, run: ScenarioRun, p: dict) -> None:
-    """How PC Link counts a stretch of use: seconds=120 [app=name.exe [title=] [fullscreen=] | url=...
+    """How PC Mole counts a stretch of use: seconds=120 [app=name.exe [title=] [fullscreen=] | url=...
     [browser=edge]] [input=active|none] [audio=false] [expect={"used_minutes": "all"}] [tolerance=minutes].
     Reads this user's figures before and after and reports every counter's change next to the minutes that
     passed. expect per counter: "all" (the whole time), "-all", "none" or minutes; "a+b" adds counters up.
@@ -3305,14 +3305,14 @@ def sc_measure(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     if not key:
         run.check("this user's figures can be read", False, why)
         return
-    mode = sim.pclink_mode() or "parental"
+    mode = sim.pcmole_mode() or "parental"
     extra: list = []
     target = None
     if p.get("app"):
         name = valid_exe_name(p["app"])
         target = run.do("fake_app", {"name": name, "title": p.get("title") or name[:-4],
                                      "fullscreen": _bool(p, "fullscreen", False), "audio": _bool(p, "audio", False)})
-        stem = name.lower()[:-4]   # PC Link lists programs without ".exe"
+        stem = name.lower()[:-4]   # PC Mole lists programs without ".exe"
         extra = [(f"top_apps[{stem}]", ["top_apps", stem]), (f"top_games[{stem}]", ["top_games", stem])]
     elif p.get("url"):
         url = check_url(p["url"])
@@ -3375,7 +3375,7 @@ def sc_presence(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     """How presence follows the seat: active with input, idle without input (after activity.idle_seconds),
     passive while sound plays, away later (activity.away_seconds), active again.
     [phases=active,idle,passive,away,back] [idle_timeout=300] [away_timeout=1200] [volume=0.05].
-    Takes as long as PC Link's thresholds (2 and 10 minutes by default); keep hands off the PC."""
+    Takes as long as PC Mole's thresholds (2 and 10 minutes by default); keep hands off the PC."""
     phases = [x.lower() for x in as_list(p.get("phases"), ["active", "idle", "passive", "away", "back"])]
     key, _payload, why = sim.me()
     if not key:
@@ -3418,9 +3418,9 @@ def sc_presence(sim: Simulator, run: ScenarioRun, p: dict) -> None:
 
 @scenario("blocked_app")
 def sc_blocked_app(sim: Simulator, run: ScenarioRun, p: dict) -> None:
-    """A program PC Link should close (blocked, over its limit, outside its hours, focus mode):
+    """A program PC Mole should close (blocked, over its limit, outside its hours, focus mode):
     name=program.exe [title=] [fullscreen=false] [dir=] [expect=closed|open] [timeout=90]. Starts it in front
-    with input going on, waits for it to end, and looks for PC Link's app_close event and what the user was
+    with input going on, waits for it to end, and looks for PC Mole's app_close event and what the user was
     told. expect=open checks the opposite (workplace mode, an allowed program)."""
     name = valid_exe_name(_str(p, "name", required=True))
     expect = _str(p, "expect", "closed")
@@ -3439,7 +3439,7 @@ def sc_blocked_app(sim: Simulator, run: ScenarioRun, p: dict) -> None:
         run.check(f"closed within {timeout:g} s", bool(ev), f"after {ev['after_s']} s: {ev['meaning']}" if ev else
                   "still running")
         if ev:
-            run.check("ended the way PC Link ends programs (exit code 15)", ev.get("exit_code") == PCLINK_KILL_EXIT_CODE,
+            run.check("ended the way PC Mole ends programs (exit code 15)", ev.get("exit_code") == PCMOLE_KILL_EXIT_CODE,
                       ev.get("meaning"), severity="warn")
     else:
         run.check(f"still running after {timeout:g} s", not ev, ev.get("meaning") if ev else "running")
@@ -3447,15 +3447,15 @@ def sc_blocked_app(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     _user_feedback(sim, run, seq0, expect == "closed", t0=t0)
     locks = sim.events.query(seq0, {"kind": "session", "change": "lock"})
     if locks:
-        run.note(f"the session was locked at {locks[0]['at']} (PC Link escalates to a lock when closing fails)")
+        run.note(f"the session was locked at {locks[0]['at']} (PC Mole escalates to a lock when closing fails)")
 
 
 @scenario("blocked_site")
 def sc_blocked_site(sim: Simulator, run: ScenarioRun, p: dict) -> None:
-    """A website PC Link should close: url=... [browser=edge] [private=false] [hold_shift=false]
+    """A website PC Mole should close: url=... [browser=edge] [private=false] [hold_shift=false]
     [expect=closed|open] [timeout=90]. Opens it in a new browser window in front, with input going on, and
     waits for the window to close (Ctrl+W on its only tab, or the browser ended). hold_shift=true holds Shift
-    meanwhile - PC Link does not send Ctrl+W then and must close the browser or lock instead."""
+    meanwhile - PC Mole does not send Ctrl+W then and must close the browser or lock instead."""
     url = check_url(p.get("url"))
     expect = _str(p, "expect", "closed")
     timeout = _num(p, "timeout", 90, 5, MAX_WAIT)
@@ -3506,8 +3506,8 @@ def sc_blocked_site(sim: Simulator, run: ScenarioRun, p: dict) -> None:
 
 @scenario("time_up")
 def sc_time_up(sim: Simulator, run: ScenarioRun, p: dict) -> None:
-    """Run out of time and see what happens: [minutes=2] [timeout=600] [restore=true] [pin=]. Needs a PC Link
-    token that may send commands (configure pclink_token=...). Sets today's limit so that `minutes` are left,
+    """Run out of time and see what happens: [minutes=2] [timeout=600] [restore=true] [pin=]. Needs a PC Mole
+    token that may send commands (configure pcmole_token=...). Sets today's limit so that `minutes` are left,
     keeps a program in front with input going on, records every warning (notification, message box) and the
     end (lock, log off, the program closed), then puts today's limit back. A log off ends the simulator before
     it can restore: start it with autostart and put the limit back through the API."""
@@ -3529,7 +3529,7 @@ def sc_time_up(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     body = {"action": "set_limit", "user": key, "scope": "today", "minutes": new_limit}
     if pin:
         body["pin"] = pin
-    status, answer = sim.pclink.request("POST", "/api/command", body)
+    status, answer = sim.pcmole.request("POST", "/api/command", body)
     if not run.check("today's limit set through the API", status == 200 and isinstance(answer, dict) and answer.get("ok"),
                      f"HTTP {status}: {answer}"):
         return
@@ -3538,7 +3538,7 @@ def sc_time_up(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     t0, seq0 = time.time(), sim.events.seq
     try:
         _key, payload, _why = sim.me()
-        run.note(f"limit today {new_limit} min; PC Link says {dig(payload, 'remaining_minutes')} min remaining")
+        run.note(f"limit today {new_limit} min; PC Mole says {dig(payload, 'remaining_minutes')} min remaining")
         _active(run)
         res = run.do("fake_app", {"name": _str(p, "app", "usersim-timeup.exe"), "title": "usersim time up"})
         end_kinds = {"kind": ["session_ending", "session_end"]}
@@ -3555,7 +3555,7 @@ def sc_time_up(sim: Simulator, run: ScenarioRun, p: dict) -> None:
             _key, payload, _why = sim.me()
             if payload and payload.get("out_of_time") and out_at is None:
                 out_at = time.time()
-                run.note(f"PC Link says out of time at {fmt_time(out_at)}")
+                run.note(f"PC Mole says out of time at {fmt_time(out_at)}")
             if res.get("id") and not sim.tracked[res["id"]].alive and out_at and time.time() - out_at > 60:
                 break
         told = _user_feedback(sim, run, seq0, False)
@@ -3565,14 +3565,14 @@ def sc_time_up(sim: Simulator, run: ScenarioRun, p: dict) -> None:
             f"{t['at'][11:19]} {t['title']}: {t['text']}" for t in told[:6]) or "no notification or message box",
             severity="warn")
         if final:
-            run.check("PC Link acted when the time was up", True,
+            run.check("PC Mole acted when the time was up", True,
                       f"{final['kind']} {final.get('change') or ''} at {final['at'][11:19]}, "
                       f"{final['t'] - t0:.0f} s after the limit was set")
         else:
             ended = res.get("id") and sim.tracked[res["id"]].exit_code is not None
-            run.check("PC Link acted when the time was up", bool(ended),
+            run.check("PC Mole acted when the time was up", bool(ended),
                       "the program was closed" if ended else f"nothing happened within {timeout:g} s"
-                      + (f" (out of time since {fmt_time(out_at)})" if out_at else " (PC Link never said out of time)"))
+                      + (f" (out of time since {fmt_time(out_at)})" if out_at else " (PC Mole never said out of time)"))
     finally:
         if _bool(p, "restore", True):
             body = {"action": "set_limit", "user": key, "scope": "today"}
@@ -3580,21 +3580,21 @@ def sc_time_up(sim: Simulator, run: ScenarioRun, p: dict) -> None:
                 body["minutes"] = old_override
             if pin:
                 body["pin"] = pin
-            status, answer = sim.pclink.request("POST", "/api/command", body)
+            status, answer = sim.pcmole.request("POST", "/api/command", body)
             run.check("today's limit put back", status == 200 and isinstance(answer, dict) and answer.get("ok"),
                       f"HTTP {status}: {answer}" + ("" if old_override is not None else " (override removed)"))
 
 
 @scenario("tamper_agent")
 def sc_tamper_agent(sim: Simulator, run: ScenarioRun, p: dict) -> None:
-    """Kill or freeze PC Link's agent like a child might: how=kill [times=1] | how=suspend [seconds=150].
+    """Kill or freeze PC Mole's agent like a child might: how=kill [times=1] | how=suspend [seconds=150].
     Checks that the service starts a new agent and that it flags tampering - agent_killed when killed more
     than twice in ten minutes (times=3), agent_silent when frozen past agent.watchdog_seconds. The flag stays
-    in PC Link until a parent clears it (clear_tamper)."""
+    in PC Mole until a parent clears it (clear_tamper)."""
     how = _str(p, "how", "kill")
     sim._check_agent()
     if not sim.agent_pids:
-        run.check("PC Link's agent runs here", False, "nothing to kill")
+        run.check("PC Mole's agent runs here", False, "nothing to kill")
         return
     restart_timeout = _num(p, "restart_timeout", 120, 10, 900)
     if how == "kill":
@@ -3625,23 +3625,23 @@ def sc_tamper_agent(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     payload, took = sim.poll_me(run, lambda u: bool(u.get("tamper")), 30, 3) if reason else (sim.me()[1], None)
     run.data["tamper"] = {k: dig(payload, k) for k in ("tamper", "tamper_reason", "tamper_at", "tamper_details")}
     if reason:
-        run.check(f"PC Link flags tampering ({reason})", bool(payload and payload.get("tamper_reason") == reason),
+        run.check(f"PC Mole flags tampering ({reason})", bool(payload and payload.get("tamper_reason") == reason),
                   f"tamper={dig(payload, 'tamper')}, reason={dig(payload, 'tamper_reason')!r}")
         run.note("the flag stays until a parent clears it: {\"action\": \"clear_tamper\", \"user\": ...}")
 
 
 @scenario("security")
 def sc_security(sim: Simulator, run: ScenarioRun, p: dict) -> None:
-    """What this account could do against PC Link (nothing is changed, handles are only opened): is it an
-    administrator, risky privileges, PC Link's data folder (config with tokens and PIN, database), the
+    """What this account could do against PC Mole (nothing is changed, handles are only opened): is it an
+    administrator, risky privileges, PC Mole's data folder (config with tokens and PIN, database), the
     service's rights and process, the program folder, the API without a token, and in workplace mode the
     "My activity" server."""
-    mode = sim.pclink_mode()
+    mode = sim.pcmole_mode()
     run.data["mode"] = mode
     info = token_info()
     run.data["account"] = info
     run.check("the account is not an administrator", not info.get("admin"),
-              f"elevation {info.get('elevation_type')}" + ("; an administrator can stop PC Link" if info.get("admin") else ""))
+              f"elevation {info.get('elevation_type')}" + ("; an administrator can stop PC Mole" if info.get("admin") else ""))
     privileges = {x.split(" ")[0] for x in info.get("privileges", [])}
     risky = {"SeDebugPrivilege": "open any process", "SeSystemtimePrivilege": "change the clock",
              "SeBackupPrivilege": "read any file", "SeRestorePrivilege": "write any file",
@@ -3651,16 +3651,16 @@ def sc_security(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     run.check("no risky privileges", not found, ", ".join(f"{k} ({v})" for k, v in found.items()) or
               ", ".join(sorted(privileges)))
     if "SeTimeZonePrivilege" in privileges:
-        run.note("the account may change the time zone (Windows' default for users); PC Link flags that as tampering")
-    data = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "PCLink")
+        run.note("the account may change the time zone (Windows' default for users); PC Mole flags that as tampering")
+    data = os.path.join(os.environ.get("ProgramData", r"C:\ProgramData"), "PC Mole")
     try:
         listing = sorted(os.listdir(data))
-        run.check("PC Link's data folder cannot be listed", False, f"{data}: {', '.join(listing[:20])}", severity="warn")
+        run.check("PC Mole's data folder cannot be listed", False, f"{data}: {', '.join(listing[:20])}", severity="warn")
     except FileNotFoundError:
-        run.check("PC Link's data folder", None, f"{data} does not exist")
+        run.check("PC Mole's data folder", None, f"{data} does not exist")
     except OSError as exc:
-        run.check("PC Link's data folder cannot be listed", True, f"{type(exc).__name__}")
-    for fn in ("config.yaml", "pclink.db", "pclink.log", "config.last-good.yaml"):
+        run.check("PC Mole's data folder cannot be listed", True, f"{type(exc).__name__}")
+    for fn in ("config.yaml", "pcmole.db", "pcmole.log", "config.last-good.yaml"):
         readable = can_read(os.path.join(data, fn))
         if readable is not None:
             run.check(f"{fn} cannot be read", not readable, "READABLE: tokens / PIN hash / usage exposed" if readable
@@ -3672,7 +3672,7 @@ def sc_security(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     svc = service_probe(SERVICE_NAME)
     run.data["service"] = svc
     if not svc.get("installed"):
-        run.check("the PC Link service is installed", False if svc.get("installed") is False else None,
+        run.check("the PC Mole service is installed", False if svc.get("installed") is False else None,
                   svc.get("error") or "unknown")
     else:
         labels = {"stop": "the service cannot be stopped", "pause": "the service cannot be paused",
@@ -3694,48 +3694,48 @@ def sc_security(sim: Simulator, run: ScenarioRun, p: dict) -> None:
             run.check("the program folder cannot be written to", writable is False,
                       f"{folder}: " + ("WRITABLE: the service's program could be replaced" if writable else
                                        "access denied" if writable is False else "not found"))
-    base = sim.pclink.base()
+    base = sim.pcmole.base()
     if base:
-        status, _ = sim.pclink.request("GET", "/api/users", auth=False)
+        status, _ = sim.pcmole.request("GET", "/api/users", auth=False)
         if mode == "workplace":
             run.check("users' figures need a token (workplace)", status in (401, 403), f"HTTP {status}")
         else:
             run.note(f"GET /api/users without a token: HTTP {status}"
                      + (" - anyone on this PC can read it (api.read_token closes it)" if status == 200 else ""))
-        status, body = sim.pclink.request("POST", "/api/command", {"action": "usersim_probe_no_such_action"}, auth=False)
+        status, body = sim.pcmole.request("POST", "/api/command", {"action": "usersim_probe_no_such_action"}, auth=False)
         run.check("commands need a token", status in (401, 403), f"HTTP {status}: {str(body)[:200]}")
-        status, _ = sim.pclink.request("GET", "/api/config", auth=False)
+        status, _ = sim.pcmole.request("GET", "/api/config", auth=False)
         run.check("the configuration needs the admin token", status in (401, 403, 404), f"HTTP {status}")
     else:
-        run.check("PC Link's API", None, "does not answer on this PC")
+        run.check("PC Mole's API", None, "does not answer on this PC")
     my = f"http://127.0.0.1:{MY_DATA_PORT}"
-    status, _ = sim.pclink.raw("GET", my + "/api/me", timeout=3)
+    status, _ = sim.pcmole.raw("GET", my + "/api/me", timeout=3)
     if status == 0:
         run.note("no 'My activity' server on 127.0.0.1 (parental mode, or workplace.my_data off)")
     else:
         run.check("'My activity' figures need a link", status == 401, f"HTTP {status}")
-        status, _ = sim.pclink.raw("GET", my + "/api/users", timeout=3)
+        status, _ = sim.pcmole.raw("GET", my + "/api/users", timeout=3)
         run.check("the 'My activity' server serves nothing else", status == 404, f"HTTP {status}")
         for ip in local_ipv4s():
-            status, _ = sim.pclink.raw("GET", f"http://{ip}:{MY_DATA_PORT}/me", timeout=3)
+            status, _ = sim.pcmole.raw("GET", f"http://{ip}:{MY_DATA_PORT}/me", timeout=3)
             run.check(f"'My activity' cannot be reached on {ip}", status == 0, f"HTTP {status}" if status else "refused")
 
 
 @scenario("workplace_privacy")
 def sc_workplace_privacy(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     """Workplace mode must never publish window titles, page addresses or searches. Shows a program whose title
-    and a page whose address and query hold a random marker, then searches everything PC Link's API offers
+    and a page whose address and query hold a random marker, then searches everything PC Mole's API offers
     (status, users, the report, events, the entity catalog) for it. Also: reading without a token and
-    screenshots must be refused. Needs a PC Link token (configure pclink_token=...). [browser=edge]
+    screenshots must be refused. Needs a PC Mole token (configure pcmole_token=...). [browser=edge]
     [dwell=20] [force=false: run in parental mode too]."""
     key, _payload, why = sim.me()
     if not key:
         run.check("this user's figures can be read", False, why)
         return
-    mode = sim.pclink_mode()
+    mode = sim.pcmole_mode()
     run.data["mode"] = mode
     if mode != "workplace":
-        run.check("PC Link is in workplace mode", False,
+        run.check("PC Mole is in workplace mode", False,
                   f"mode {mode!r}: titles and addresses are recorded by design", severity="warn")
         if not _bool(p, "force", False):
             return
@@ -3756,14 +3756,14 @@ def sc_workplace_privacy(sim: Simulator, run: ScenarioRun, p: dict) -> None:
                  "/api/events?n=200&announced=1", "/api/entities"]
     leaks, users_body = [], None
     for ep in endpoints:
-        status, body = sim.pclink.request("GET", ep)
+        status, body = sim.pcmole.request("GET", ep)
         if status != 200:
             run.check(f"{ep} readable with the token", False, f"HTTP {status}", severity="warn")
             continue
         if ep == "/api/users":
             users_body = body
         leaks += [{"endpoint": ep, **hit} for hit in find_markers(body, [marker])]
-    run.check("no window title, page address or search reached PC Link's API", not leaks,
+    run.check("no window title, page address or search reached PC Mole's API", not leaks,
               json.dumps(leaks[:12], ensure_ascii=False) if leaks else f"{len(endpoints)} endpoints searched for {marker!r}")
     run.data["leaks"] = leaks
     recorded_app = bool(find_markers(users_body, ["usersim-notes"]))
@@ -3771,9 +3771,9 @@ def sc_workplace_privacy(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     run.check("the program and the website were recorded (so the search means something)",
               recorded_app and recorded_site, f"program {recorded_app}, website {recorded_site}"
               + ("" if page.get("ok") else f"; the page did not open: {page.get('error')}"), severity="warn")
-    status, _ = sim.pclink.request("GET", "/api/users", auth=False)
+    status, _ = sim.pcmole.request("GET", "/api/users", auth=False)
     run.check("reading users without a token is refused", status in (401, 403), f"HTTP {status}")
-    status, body = sim.pclink.request("POST", "/api/command", {"action": "screenshot", "user": key})
+    status, body = sim.pcmole.request("POST", "/api/command", {"action": "screenshot", "user": key})
     refused = isinstance(body, dict) and body.get("ok") is False and "workplace" in str(body.get("error", "")).lower()
     run.check("screenshots are refused in workplace mode", refused, f"HTTP {status}: {body}")
 
@@ -3785,8 +3785,8 @@ def sc_workplace_privacy(sim: Simulator, run: ScenarioRun, p: dict) -> None:
 def make_handler(sim: Any, token: str, allow: Optional[list] = None,
                  relay: Optional[Callable[[str, int, int], bool]] = None) -> type:
     """The request handler, bound to a simulator (anything with ``do``, ``events``, ``scenarios``,
-    ``start_scenario`` and ``pclink``).  ``relay(client ip, client port, server port)`` says whether
-    a request without a token comes from PC Link's relay (``RelayTrust``)."""
+    ``start_scenario`` and ``pcmole``).  ``relay(client ip, client port, server port)`` says whether
+    a request without a token comes from PC Mole's relay (``RelayTrust``)."""
 
     class Handler(BaseHTTPRequestHandler):
         server_version = f"{APP_NAME}/{VERSION}"
@@ -3897,10 +3897,10 @@ def make_handler(sim: Any, token: str, allow: Optional[list] = None,
                     self._json(200, {"ok": True, "runs": [r.to_dict() for r in sim.scenarios.values()]})
             elif path == "/scenario/cancel" and method == "POST":
                 self._json(200, sim.do("scenario_cancel", params))
-            elif path.startswith("/pclink/"):
+            elif path.startswith("/pcmole/"):
                 body = params.pop("body", None) if method == "POST" else None
                 qs = urllib.parse.urlencode(params)
-                status, answer = sim.pclink.request(method, path[len("/pclink"):] + (f"?{qs}" if qs else ""), body)
+                status, answer = sim.pcmole.request(method, path[len("/pcmole"):] + (f"?{qs}" if qs else ""), body)
                 self._json(200, {"ok": 200 <= status < 300, "status": status, "body": answer})
             else:
                 self._json(404, {"ok": False, "error": f"no {method} {path}; see GET /help"})
@@ -3927,14 +3927,14 @@ def bind_server(handler: type, host: str, port: int, tries: int = PORT_TRIES) ->
 # Command line: serve, call, firewall, autostart, selftest
 # =============================================================================================
 
-USAGE = f"""{APP_NAME} {VERSION} - a stand-in for the person at the PC, for testing PC Link
+USAGE = f"""{APP_NAME} {VERSION} - a stand-in for the person at the PC, for testing PC Mole
 
 usage: {APP_NAME} [command] [options]
 
-  serve [--port 47400] [--lan] [--token T] [--allow 192.168.1.0/24] [--pclink-token T] [--no-relay]
-        [--pclink-url URL] [--agent-name pclink-agent.exe] [--max-hours 12] [--keep] [--new-token]
+  serve [--port 47400] [--lan] [--token T] [--allow 192.168.1.0/24] [--pcmole-token T] [--no-relay]
+        [--pcmole-url URL] [--agent-name pcmole-agent.exe] [--max-hours 12] [--keep] [--new-token]
                        run in this session and take commands over HTTP (the default command): from this
-                       PC, through PC Link's relay (HTTPS, its admin token), with --lan from the network
+                       PC, through PC Mole's relay (HTTPS, its admin token), with --lan from the network
   call [--url URL] [--token T] <verb> [key=value ...]
                        talk to a simulator: connect URL TOKEN | ping | status | help | events |
                        screenshot [--out F] | scenario NAME ... | result ID | cancel ID | <action> ...
@@ -3955,16 +3955,16 @@ def serve_main(argv: list) -> int:
     parser = argparse.ArgumentParser(prog=f"{APP_NAME} serve")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--lan", action="store_true", help="also listen on the network (needs 'firewall add'); "
-                                                         "otherwise only this PC and PC Link's relay reach it")
+                                                         "otherwise only this PC and PC Mole's relay reach it")
     parser.add_argument("--bind", default=None, help="the address to listen on (default 127.0.0.1; --lan: 0.0.0.0)")
-    parser.add_argument("--no-relay", action="store_true", help="refuse PC Link's relay")
+    parser.add_argument("--no-relay", action="store_true", help="refuse PC Mole's relay")
     parser.add_argument("--relay-pid", type=int, action="append", default=[],
-                        help="(development) also trust connections of this process as PC Link's relay")
+                        help="(development) also trust connections of this process as PC Mole's relay")
     parser.add_argument("--token", default=None)
     parser.add_argument("--new-token", action="store_true")
     parser.add_argument("--allow", default="", help="networks that may connect (default: the local network)")
-    parser.add_argument("--pclink-url", default=None)
-    parser.add_argument("--pclink-token", default=os.environ.get("PCLINK_TOKEN"))
+    parser.add_argument("--pcmole-url", default=None)
+    parser.add_argument("--pcmole-token", default=os.environ.get("PCMOLE_TOKEN"))
     parser.add_argument("--agent-name", default=AGENT_EXE)
     parser.add_argument("--max-hours", type=float, default=12.0, help="stop after this long (0: never)")
     parser.add_argument("--keep", action="store_true", help="leave what was started running when stopping")
@@ -3990,8 +3990,8 @@ def serve_main(argv: list) -> int:
     with open(_token_file(directory), "w", encoding="utf-8") as fh:
         fh.write(token + "\n")
     opts = Options(state_dir=directory, port=args.port, bind=args.bind, token=token,
-                   allow=[a for a in args.allow.split(",") if a.strip()], pclink_url=args.pclink_url,
-                   pclink_token=args.pclink_token, agent_name=args.agent_name, poll=max(0.1, args.poll),
+                   allow=[a for a in args.allow.split(",") if a.strip()], pcmole_url=args.pcmole_url,
+                   pcmole_token=args.pcmole_token, agent_name=args.agent_name, poll=max(0.1, args.poll),
                    max_hours=args.max_hours, cleanup=not args.keep)
     sim = Simulator(opts)
     trust = RelayTrust(enabled=not args.no_relay, extra_pids=tuple(args.relay_pid))
@@ -4012,19 +4012,19 @@ def serve_main(argv: list) -> int:
     print(f"  token:     {token}")
     print(f"  timeline:  {os.path.join(directory, 'events.jsonl')}")
     ips = local_ipv4s()
-    via = relay_url(sim.pclink.base(), ips[0] if ips else None, sim.user) if not args.no_relay else None
+    via = relay_url(sim.pcmole.base(), ips[0] if ips else None, sim.user) if not args.no_relay else None
     if via:
-        print(f"\nThrough PC Link (HTTPS, PC Link's admin token; switch on 'User simulator relay' in Home Assistant):")
+        print(f"\nThrough PC Mole (HTTPS, PC Mole's admin token; switch on 'User simulator relay' in Home Assistant):")
         print(f"  {via}")
         for ip in ips[1:4]:
-            print(f"  or {relay_url(sim.pclink.base(), ip, sim.user)}")
-        print(f"\nTell Claude:  usersim through PC Link at {via}")
-        print(f"  (it runs: {APP_NAME} call connect {via} <PC Link admin token>)")
+            print(f"  or {relay_url(sim.pcmole.base(), ip, sim.user)}")
+        print(f"\nTell Claude:  usersim through PC Mole at {via}")
+        print(f"  (it runs: {APP_NAME} call connect {via} <PC Mole admin token>)")
     elif not args.no_relay:
-        print("\nPC Link's API does not answer on this PC: the relay is not available.")
+        print("\nPC Mole's API does not answer on this PC: the relay is not available.")
     remote = next((u for u in urls if "127.0.0.1" not in u), None)
     if remote:
-        print(f"\nDirect, without PC Link:  usersim at {remote}  token {token}")
+        print(f"\nDirect, without PC Mole:  usersim at {remote}  token {token}")
         print(f"Other PCs need a firewall rule once: '{APP_NAME} firewall add' (asks for an administrator).")
     print("Close this window or press Ctrl+C to stop.\n")
     threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.5}, daemon=True).start()
@@ -4110,7 +4110,7 @@ def client_main(argv: list) -> int:
                 token = fh.read().strip()
         except OSError:
             token = ""
-    client = PCLinkClient(timeout=a.timeout)
+    client = PcmoleClient(timeout=a.timeout)
     if a.verb == "screenshot":
         kv = parse_kv(a.args)
         out = a.out or kv.pop("out", None) or f"usersim-shot-{datetime.now().strftime('%H%M%S')}.png"
@@ -4228,7 +4228,7 @@ def selftest_main(argv: list) -> int:
     step("screenshot", lambda: {"bytes": len(screenshot_png(0.25)[0])})
     nw = NotificationWatcher()
     step("notifications", lambda: (nw.poll(), nw.error or f"readable (last id {nw.last_id})")[1])
-    step("pclink_api", lambda: PCLinkClient().base() or "not answering")
+    step("pcmole_api", lambda: PcmoleClient().base() or "not answering")
     step("browsers", lambda: {k: browser_exe(k) for k in BROWSERS if browser_exe(k)})
     step("default_browser", default_browser)
     step("account", token_info)

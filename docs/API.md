@@ -1,7 +1,7 @@
 # Local REST / WebSocket API and setup page
 
-An optional HTTP server inside the service. Off by default. It is what the **PC Link Home Assistant integration** talks to
-(see [HOMEASSISTANT.md](HOMEASSISTANT.md)); `python -m pclink api-token`
+An optional HTTP server inside the service. Off by default. It is what the **PC Mole Home Assistant integration** talks to
+(see [HOMEASSISTANT.md](HOMEASSISTANT.md)); `python -m pcmole api-token`
 prints a ready-made block with a random token.
 
 ```yaml
@@ -12,12 +12,12 @@ api:
   token: change-me         # required for every write; required for everything off loopback
   # read_token: other      # can only read; with it set, reads on the PC itself need a token too
   # admin_token: another   # with it set, only this token may touch the configuration, run the
-  #                        # custom commands and install a PC Link update (see below)
+  #                        # custom commands and install a PC Mole update (see below)
   # allow_config_edit: true  # without an admin token: let api.token read and save config.yaml (default: no)
-  # tls_cert: 'C:\ProgramData\PCLink\api-cert.pem'   # HTTPS (pclink make-cert writes both files)
-  # tls_key: 'C:\ProgramData\PCLink\api-key.pem'
+  # tls_cert: 'C:\ProgramData\PC Mole\api-cert.pem'   # HTTPS (pcmole make-cert writes both files)
+  # tls_key: 'C:\ProgramData\PC Mole\api-key.pem'
   # allowed_hosts: [gaming-pc.lan]   # further names of this PC for requests without a token (see below)
-  advertise: true          # announce _pclink._tcp on the LAN (mDNS) so Home Assistant finds the PC
+  advertise: true          # announce _pcmole._tcp on the LAN (mDNS) so Home Assistant finds the PC
 ```
 
 mDNS advertising needs the `zeroconf` package (in `requirements-windows.txt`)
@@ -37,7 +37,7 @@ Send the token as `Authorization: Bearer <token>`, `X-Token: <token>` or
 |---|---|---|
 | reads (`GET`) | no token needed, unless `api.read_token` is set or the PC is in workplace mode | `token` or `read_token` |
 | commands (`POST /api/command`), screenshots | `token` | `token` |
-| admin: the configuration, `POST /api/reload`, switching the mode, the work settings, custom commands, installing a PC Link update, `launch` with a `command`, the user simulator relay (switching it on, and every request through it) | `admin_token`; without one configured: `token` | the same |
+| admin: the configuration, `POST /api/reload`, switching the mode, the work settings, custom commands, installing a PC Mole update, `launch` with a `command`, the user simulator relay (switching it on, and every request through it) | `admin_token`; without one configured: `token` | the same |
 
 Without `api.token` the API is read-only. Binding to a non-loopback address
 without a token is rejected at config validation. Grants still go through the
@@ -47,7 +47,7 @@ Assistant integration needs the token: it checks at setup that it may write.
 **The admin level.** Some requests amount to running programs as SYSTEM: the
 configuration (it holds `commands:`), reloading it, running a configured
 custom command (`{"action": "run"}`, the `cmd_...` buttons), installing a
-PC Link update and `{"action": "launch", "command": "..."}` - a command line of
+PC Mole update and `{"action": "launch", "command": "..."}` - a command line of
 the caller's choosing, which the agents run through the shell in every active
 session (an administrator's too). Launching an app configured under `apps:` by
 its `name` (and the `launch_...` buttons) is everyday control. With **`api.admin_token`** set, only that token may do these
@@ -79,7 +79,7 @@ itself (`127.0.0.0/8`, `::1`) counts as one address, an IPv6 address by its
 ### HTTPS
 
 Without it the token crosses your network in the clear with every request.
-`pclink make-cert` (from an administrator prompt) writes a self-signed
+`pcmole make-cert` (from an administrator prompt) writes a self-signed
 certificate and its key into the data folder and prints the two `api:` lines
 and the certificate's SHA-256 fingerprint; after a restart the API speaks
 HTTPS only. Home Assistant does not need the certificate to be trusted by
@@ -166,14 +166,14 @@ the form the integration builds its entities from:
 
 ```json
 {
-  "device": {"identifiers": ["pclink_family_pc"], "name": "Family-PC", "model": "Windows PC", "sw_version": "0.3.0"},
+  "device": {"identifiers": ["pcmole_family_pc"], "name": "Family-PC", "model": "Windows PC", "sw_version": "0.3.0"},
   "version": "0.3.0",
   "users": {"kevin": {"name": "Kevin", "managed": true}, "dad": {"name": "dad", "managed": false}},
   "triggers": {"user": {"time_up": "ran out of time"}, "pc": {"started": "service started"}},
   "entities": [
-    {"unique_id": "pclink_family_pc_cpu_percent", "key": "cpu_percent", "platform": "sensor", "name": "CPU usage",
+    {"unique_id": "pcmole_family_pc_cpu_percent", "key": "cpu_percent", "platform": "sensor", "name": "CPU usage",
      "value": "cpu_percent", "unit": "%", "state_class": "measurement", "icon": "mdi:cpu-64-bit", "enabled": true, "source": "pc"},
-    {"unique_id": "pclink_family_pc_user_kevin_blocked", "key": "user_kevin_blocked", "platform": "switch",
+    {"unique_id": "pcmole_family_pc_user_kevin_blocked", "key": "user_kevin_blocked", "platform": "switch",
      "name": "Kevin access paused", "value": "blocked", "command": "user_kevin_blocked", "source": "user", "user": "kevin"}
   ]
 }
@@ -191,9 +191,9 @@ that change on nearly every push - processes, sessions, idle seconds, the
 "last N hours" report, the page title. Home Assistant keeps those out of its
 recorder; the state and the other attributes are recorded as usual.
 
-An `update` entry (the *PC Link update* entity) has `value` = the key of the
+An `update` entry (the *PC Mole update* entity) has `value` = the key of the
 installed version plus `latest`, `in_progress`, `release_url`, `summary` (keys
-into the `pc` payload), `attributes` (`pclink_update_info`, shown as the
+into the `pc` payload), `attributes` (`pcmole_update_info`, shown as the
 entity's attributes) and `title`; `command` is present only when the PC can
 install the update itself (standalone build with `updates.allow_install`).
 
@@ -207,7 +207,7 @@ a rule is made or removed from Home Assistant; clients refresh it after the
 
 ### Commands
 
-The body of `POST /api/command` is the same JSON the `pclink.command` action
+The body of `POST /api/command` is the same JSON the `pcmole.command` action
 sends (see [HOMEASSISTANT.md](HOMEASSISTANT.md#free-form-json-commands)),
 for example:
 
@@ -296,15 +296,15 @@ a per-user list that is enforced like `blocked: true` rules (see
 payload carries `blocked_count` and `blocked_details` (`items`, `apps`,
 `sites`).
 
-### PC Link update
+### PC Mole update
 
-The `pc` payload carries `pclink_installed_version`, `pclink_latest_version`,
-`pclink_update_available`, `pclink_update_in_progress`,
-`pclink_update_release_url`, `pclink_update_summary` and `pclink_update_info`
+The `pc` payload carries `pcmole_installed_version`, `pcmole_latest_version`,
+`pcmole_update_available`, `pcmole_update_in_progress`,
+`pcmole_update_release_url`, `pcmole_update_summary` and `pcmole_update_info`
 (`status`: idle / checking / downloading / installing / error, `error`,
 `last_check`, `can_install`, `auto_install`, `repository`, `signature`: what
 the last signature check of a download found). The commands
-`pclink_update_check` and `pclink_update_install` (also available as entity
+`pcmole_update_check` and `pcmole_update_install` (also available as entity
 keys for `set`) trigger a check and the installation.
 
 ### WebSocket
@@ -339,7 +339,7 @@ client that breaks the protocol is closed with code 1002 (1009 for a message
 that is too large, 1013 when all places are taken). The `pc` part of a `state`
 push is rebuilt at most every `telemetry.interval_seconds`.
 
-Events a client may see besides the device triggers: `pclink_update_available`
+Events a client may see besides the device triggers: `pcmole_update_available`
 (a newer release was found) and, per user, `blocklist_changed`.
 
 ## Hot reload
@@ -397,8 +397,8 @@ With `mode: workplace` (see [WORKPLACE.md](WORKPLACE.md)):
   hand. The answer is the reload's, with `mode` and `changed`
   (`{"ok": true, "mode": "workplace", "changed": false}` when it was in force
   already), or `{"ok": false, "error": ...}` when the line cannot be changed
-  safely: then nothing was written. The PC's select `pclink_mode`
-  (`{"action": "set", "entity": "pclink_mode", "value": "workplace"}`) does
+  safely: then nothing was written. The PC's select `pcmole_mode`
+  (`{"action": "set", "entity": "pcmole_mode", "value": "workplace"}`) does
   the same.
 
 A second, separate server of the service serves the employees' **My
@@ -420,7 +420,7 @@ port needs no firewall rule: it cannot be reached from another computer.
 
 The user simulator ([tools/usersim](../tools/usersim/README.md)) is a test tool:
 it runs in the session of a test account and does what a person would do there,
-told over HTTP. The relay reaches it through this API, so a test uses PC Link's
+told over HTTP. The relay reaches it through this API, so a test uses PC Mole's
 HTTPS and admin token, and the simulator needs no port of its own on the
 network.
 
@@ -441,20 +441,20 @@ through it, is **admin** level; switching it off is everyday control.
 | `GET` / `POST /api/usersim/<user>/<path>` | `<path>` (with its query string, without `token`) of the simulator in `<user>`'s session, e.g. `/api/usersim/luca/status`, `POST /api/usersim/luca/do` |
 
 The answer is the simulator's, passed on as it is (JSON, or a PNG for
-`/screenshot`). PC Link's own answers: 403 when the relay is off or the token
+`/screenshot`). PC Mole's own answers: 403 when the relay is off or the token
 is not the admin token, 404 when the user has no session or no simulator runs
 in it, 502 when the simulator does not answer.
 
 The relay forwards to `127.0.0.1` only, to a process that listens on a
 simulator port (47400-47409) in that user's session and answers `/ping` as the
 simulator. It passes no token on: the simulator accepts the connection because
-Windows says it belongs to the PC Link service process. Every relayed request
+Windows says it belongs to the PC Mole service process. Every relayed request
 that acts (not the reads a client polls) is written to the event log as
 `usersim` (`POST /do fake_app`); switching the relay is logged as
 `usersim_relay`. In workplace mode no screenshot is passed on. The PC payload
 has `usersim_relay` (on / off) and `usersim_relay_details.until`.
 
-The PC payload's `admin_account` is true when an account PC Link manages (in
+The PC payload's `admin_account` is true when an account PC Mole manages (in
 workplace mode: records) is in the local Administrators group;
 `admin_account_details` holds `accounts` and `checked` (the check runs every 10
 minutes). Each user payload says the same in `administrator` (`null` for an

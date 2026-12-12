@@ -10,9 +10,9 @@ import logging
 
 import pytest
 
-from pclink.config import Config, ConfigError
-from pclink.models import SessionInfo
-from pclink.winsessions import HydraDetector, WindowsSessions, multiseat_seat
+from pcmole.config import Config, ConfigError
+from pcmole.models import SessionInfo
+from pcmole.winsessions import HydraDetector, WindowsSessions, multiseat_seat
 
 from .test_fix_core import BASE, build, events, tick, user_state
 
@@ -68,7 +68,7 @@ def _hydra_sessions(mode="auto", hydra_on=True, extra=()):
 
 def test_a_hydra_seat_is_an_active_seat_left_to_its_agent(caplog):
     ws = _hydra_sessions(extra=[{"SessionId": 3, "State": WTS_DISCONNECTED, "WinStationName": "RDP-Tcp#5"}])
-    with caplog.at_level(logging.INFO, logger="pclink.winsessions"):
+    with caplog.at_level(logging.INFO, logger="pcmole.winsessions"):
         got = {s.session_id: s for s in ws.list_sessions()}
         ws.list_sessions()
     assert (got[1].state, got[1].seat) == ("active", None)
@@ -227,7 +227,7 @@ def test_an_unasked_lock_result_is_dropped():
 
 
 def test_the_agent_answers_a_lock_request(monkeypatch):
-    from pclink.agent import main as agent_main
+    from pcmole.agent import main as agent_main
 
     sent = []
 

@@ -9,12 +9,12 @@ import sys
 
 import pytest
 
-from pclink import runtime
-from pclink.launcher import agent_command
+from pcmole import runtime
+from pcmole.launcher import agent_command
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ENV = dict(os.environ, PYTHONPATH=ROOT)
-for key in ("PCLINK_SESSION", "PCLINK_AGENT_TOKEN"):
+for key in ("PCMOLE_SESSION", "PCMOLE_AGENT_TOKEN"):
     ENV.pop(key, None)
 
 
@@ -26,25 +26,25 @@ def run(args, **kw):
 def test_python_install_mode(monkeypatch):
     monkeypatch.delattr(sys, "frozen", raising=False)
     assert not runtime.is_frozen()
-    assert runtime.cli_name() == "python -m pclink"
+    assert runtime.cli_name() == "python -m pcmole"
     assert runtime.service_binary() == (None, None)  # pywin32's pythonservice.exe hosts the service
-    assert os.path.isdir(os.path.join(runtime.app_dir(), "pclink"))
+    assert os.path.isdir(os.path.join(runtime.app_dir(), "pcmole"))
 
 
 def test_standalone_mode(monkeypatch, tmp_path):
-    exe = tmp_path / "pclink.exe"
+    exe = tmp_path / "pcmole.exe"
     exe.write_bytes(b"")
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     monkeypatch.setattr(sys, "executable", str(exe))
     assert runtime.is_frozen()
-    assert runtime.cli_name() == "pclink.exe"
+    assert runtime.cli_name() == "pcmole.exe"
     assert runtime.app_dir() == str(tmp_path)
     assert runtime.service_binary() == (str(exe), "service")
 
 
 # -- agent launch command -------------------------------------------------------------------
 def test_agent_command_standalone_prefers_agent_exe(tmp_path):
-    exe = tmp_path / "pclink.exe"
+    exe = tmp_path / "pcmole.exe"
     exe.write_bytes(b"")
     (tmp_path / runtime.AGENT_EXE).write_bytes(b"")
     cmd, cwd, needs_path = agent_command(frozen=True, executable=str(exe))
@@ -53,7 +53,7 @@ def test_agent_command_standalone_prefers_agent_exe(tmp_path):
 
 
 def test_agent_command_standalone_falls_back_to_cli(tmp_path):
-    exe = tmp_path / "pclink.exe"
+    exe = tmp_path / "pcmole.exe"
     exe.write_bytes(b"")
     cmd, cwd, needs_path = agent_command(frozen=True, executable=str(exe))
     assert cmd == f'"{exe}" agent' and needs_path is False
@@ -63,66 +63,66 @@ def test_agent_command_python_install(tmp_path):
     python = tmp_path / "pythonw.exe"
     python.write_bytes(b"")
     cmd, cwd, needs_path = agent_command(str(python), frozen=False)
-    assert cmd == f'"{python}" -X utf8 -m pclink.agent'
+    assert cmd == f'"{python}" -X utf8 -m pcmole.agent'
     assert cwd == str(tmp_path) and needs_path is True
 
 
-def test_python_m_pclink_agent_runs():
-    """The service starts agents with ``-m pclink.agent``; without the launch
+def test_python_m_pcmole_agent_runs():
+    """The service starts agents with ``-m pcmole.agent``; without the launch
     environment the agent must start and refuse with exit code 2."""
-    res = run(["-m", "pclink.agent"])
+    res = run(["-m", "pcmole.agent"])
     assert res.returncode == 2, res.stderr
 
 
 # -- entry scripts used by PyInstaller -------------------------------------------------------
 def test_entry_scripts_use_absolute_imports():
-    res = run([os.path.join("packaging", "entry_pclink.py"), "version"])
+    res = run([os.path.join("packaging", "entry_pcmole.py"), "version"])
     assert res.returncode == 0, res.stderr
-    import pclink
+    import pcmole
 
-    assert res.stdout.strip() == pclink.__version__
+    assert res.stdout.strip() == pcmole.__version__
     res = run([os.path.join("packaging", "entry_agent.py")])
     assert res.returncode == 2, res.stderr
 
 
 def test_spec_references_existing_entry_scripts():
-    with open(os.path.join(ROOT, "packaging", "pclink.spec"), encoding="utf-8") as fh:
+    with open(os.path.join(ROOT, "packaging", "pcmole.spec"), encoding="utf-8") as fh:
         spec = fh.read()
-    for name in ("entry_pclink.py", "entry_agent.py"):
+    for name in ("entry_pcmole.py", "entry_agent.py"):
         assert name in spec
         assert os.path.isfile(os.path.join(ROOT, "packaging", name))
-    assert 'name="pclink"' in spec and 'name="pclink-agent"' in spec
+    assert 'name="pcmole"' in spec and 'name="pcmole-agent"' in spec
     assert "upx=False" in spec and "console=False" in spec
 
 
 # -- selftest ---------------------------------------------------------------------------------
 def test_selftest_passes_with_core_modules():
-    res = run(["-m", "pclink", "selftest", "--require", "psutil,pyyaml"])
+    res = run(["-m", "pcmole", "selftest", "--require", "psutil,pyyaml"])
     assert res.returncode == 0, res.stdout + res.stderr
     assert "psutil" in res.stdout and res.stdout.strip().endswith("OK")
 
 
 def test_selftest_fails_for_missing_required_component():
-    res = run(["-m", "pclink", "selftest", "--require", "agent-exe"])  # not a standalone build
+    res = run(["-m", "pcmole", "selftest", "--require", "agent-exe"])  # not a standalone build
     assert res.returncode == 1
     assert "FAILED: agent-exe" in res.stdout
 
 
 def test_selftest_rejects_unknown_component():
-    res = run(["-m", "pclink", "selftest", "--require", "nonsense"])
+    res = run(["-m", "pcmole", "selftest", "--require", "nonsense"])
     assert res.returncode == 2
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="checks the non-Windows stub")
 def test_service_host_command_off_windows():
-    res = run(["-m", "pclink", "service"])
+    res = run(["-m", "pcmole", "service"])
     assert res.returncode != 0
     assert "only available on Windows" in (res.stdout + res.stderr)
 
 
 # -- icon -----------------------------------------------------------------------------------
 def test_icon_is_a_valid_multi_size_ico(tmp_path):
-    target = tmp_path / "pclink.ico"
+    target = tmp_path / "pcmole.ico"
     res = run([os.path.join("packaging", "make_icon.py"), str(target)])
     assert res.returncode == 0, res.stderr
     data = target.read_bytes()

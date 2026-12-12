@@ -1,12 +1,12 @@
-"""Build the portable ``pclink-usersim.exe`` (one file, Windows) with PyInstaller.
+"""Build the portable ``pcmole-usersim.exe`` (one file, Windows) with PyInstaller.
 
     venv\\Scripts\\python.exe tools\\usersim\\build.py
 
-Result: ``dist\\usersim\\pclink-usersim.exe``.  The simulator uses the standard library only,
+Result: ``dist\\usersim\\pcmole-usersim.exe``.  The simulator uses the standard library only,
 so any Python 3.9+ with PyInstaller builds it.  No UPX and a version resource, which keeps
 antivirus false positives down (see docs/ANTIVIRUS.md); the stand-in programs it starts are
 copies of this file under other names, so a Defender exclusion for its folder
-(``%LOCALAPPDATA%\\pclink-usersim``) may be needed on a test PC.
+(``%LOCALAPPDATA%\\pcmole-usersim``) may be needed on a test PC.
 """
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
-NAME = "pclink-usersim"
+NAME = "pcmole-usersim"
 
 
 def version() -> str:
@@ -33,13 +33,13 @@ def version_file(path: str, ver: str) -> None:
                     subtype=0x0, date=(0, 0)),
   kids=[
     StringFileInfo([StringTable('040904B0', [
-      StringStruct('CompanyName', 'home-assistant-pc-link (github.com/cslehel/home-assistant-pc-link)'),
-      StringStruct('FileDescription', 'PC Link user simulator - a test tool'),
+      StringStruct('CompanyName', 'home-assistant-pc-mole (github.com/cslehel/home-assistant-pc-mole)'),
+      StringStruct('FileDescription', 'PC Mole user simulator - a test tool'),
       StringStruct('FileVersion', '{ver}'),
       StringStruct('InternalName', '{NAME}'),
       StringStruct('LegalCopyright', 'MIT License'),
       StringStruct('OriginalFilename', '{NAME}.exe'),
-      StringStruct('ProductName', 'Home Assistant PC Link'),
+      StringStruct('ProductName', 'Home Assistant PC Mole'),
       StringStruct('ProductVersion', '{ver}')])]),
     VarFileInfo([VarStruct('Translation', [1033, 1200])])
   ]
@@ -61,7 +61,7 @@ def main() -> int:
            "--name", NAME, "--distpath", dist, "--workpath", work, "--specpath", work, "--version-file", vfile,
            "--noupx", "--exclude-module", "tkinter", "--exclude-module", "unittest", "--exclude-module", "pydoc",
            "--hidden-import", "winsound", os.path.join(HERE, "usersim.py")]
-    icon = os.path.join(ROOT, "packaging", "pclink.ico")
+    icon = os.path.join(ROOT, "packaging", "pcmole.ico")
     if os.path.isfile(icon):
         cmd[-1:-1] = ["--icon", icon]
     print(" ".join(cmd))

@@ -10,11 +10,11 @@ The thing that matters for screen-time limits is: **a monitored user must not
 be able to stop the enforcement to give themselves more time.** A monitored
 user, in Windows terms, should be a **standard (non-administrator) account** —
 that is the correct configuration for any parental-control setup, and it is the
-real security boundary the operating system gives you. PC Link checks this:
+real security boundary the operating system gives you. PC Mole checks this:
 the PC's **Monitored account is an administrator** problem sensor in Home
 Assistant turns on, with the accounts in its `accounts` attribute, when an
 account it manages (in workplace mode: records) is in the local Administrators
-group. Such an account can stop PC Link with one "Yes" in a UAC prompt. The
+group. Such an account can stop PC Mole with one "Yes" in a UAC prompt. The
 check runs every 10 minutes and after a configuration reload, and the event log
 records `admin_account`.
 
@@ -33,13 +33,13 @@ An **administrator** can always do all of the above. That is intentional.
 
 Two standard Windows mechanisms, the same ones commercial parental-control
 products use, applied automatically when the service is installed (`install.cmd`
-for the standalone version, `python -m pclink install` for a Python install):
+for the standalone version, `python -m pcmole install` for a Python install):
 
 1. **A restrictive service security descriptor (DACL).** Stop, pause,
    change-config and delete rights are removed for Interactive, Service and
    Authenticated users, leaving them query/read access only. Administrators and
    LocalSystem keep full control. Attempts to stop/reconfigure/delete are
-   audited (SACL). See `pclink/hardening.py` (`HARDENED_SDDL`).
+   audited (SACL). See `pcmole/hardening.py` (`HARDENED_SDDL`).
 
    Worth knowing: Windows' *default* service permissions already deny
    standard users the right to stop services. Hardening re-asserts this
@@ -53,30 +53,30 @@ for the standalone version, `python -m pclink install` for a Python install):
 Manage it explicitly if you want:
 
 ```powershell
-python -m pclink harden      # apply DACL + recovery (done by install already)
-python -m pclink unharden    # restore default permissions (done by remove)
-sc.exe sdshow PCLink         # inspect the current descriptor
+python -m pcmole harden      # apply DACL + recovery (done by install already)
+python -m pcmole unharden    # restore default permissions (done by remove)
+sc.exe sdshow pcmole         # inspect the current descriptor
 ```
 
-`python -m pclink install --no-harden` (standalone: `install.ps1 -NoHarden`) installs
+`python -m pcmole install --no-harden` (standalone: `install.ps1 -NoHarden`) installs
 without the DACL restriction. With the standalone version, use
-`"C:\Program Files\PCLink\pclink.exe"` in place of `python -m pclink`.
+`"C:\Program Files\PC Mole\pcmole.exe"` in place of `python -m pcmole`.
 
-The standalone installer puts the program in `C:\Program Files\PCLink` on
+The standalone installer puts the program in `C:\Program Files\PC Mole` on
 purpose: the service runs as SYSTEM, so its executable must live in a folder
 that only administrators can change.
 
 ## The data folder
 
-`C:\ProgramData\PCLink` holds `config.yaml` (API tokens, parent PIN), the database and the service log. Folders under `ProgramData` are
+`C:\ProgramData\PC Mole` holds `config.yaml` (API tokens, parent PIN), the database and the service log. Folders under `ProgramData` are
 readable by every user by default, so installing, `harden` and every service
 start restrict it to Administrators and LocalSystem (`secure_data_dir()` in
-`pclink/hardening.py`). Edit the configuration from an elevated editor. The
-per-session agent writes its own log to `%LOCALAPPDATA%\PCLink\logs`.
+`pcmole/hardening.py`). Edit the configuration from an elevated editor. The
+per-session agent writes its own log to `%LOCALAPPDATA%\PC Mole\logs`.
 
 **When the folder cannot be made safe, nothing is installed and the service
-does not start.** Before PC Link is installed every user may create things in
-`C:\ProgramData`, including a *junction* called `PCLink` that leads to a
+does not start.** Before PC Mole is installed every user may create things in
+`C:\ProgramData`, including a *junction* called `PC Mole` that leads to a
 folder of their own; the configuration - and with its `commands:` the whole PC,
 as SYSTEM - would then sit in a folder that user controls. So the installer,
 `init-config`, `harden` and every start of the service check that the data
@@ -89,12 +89,12 @@ that runs whatever a monitored user writes into its configuration. Once the
 folder has been restricted a standard user cannot bring it back into such a
 state, so this cannot be used to switch the limits off from a child's
 account; Windows restarts the service every few seconds, so a passing problem
-heals by itself. To recover: `rmdir "C:\ProgramData\PCLink"` (this removes a
+heals by itself. To recover: `rmdir "C:\ProgramData\PC Mole"` (this removes a
 link, not what it points to), then run the installer again.
 
 Files that were in the folder before it was restricted and belong to another
-account (a `config.yaml`, a `pclink.db` with limits and bonus time) are not
-taken over. The standalone installer lists them before anything of PC Link
+account (a `config.yaml`, a `pcmole.db` with limits and bonus time) are not
+taken over. The standalone installer lists them before anything of PC Mole
 touches the folder and waits for you to look at them. When the folder is
 secured for the first time (it is not yet owned by Administrators and closed
 to everybody else), every entry that belongs neither to SYSTEM, the
@@ -138,7 +138,7 @@ reporting another site.
 
 ## The parent PIN
 
-- Use `parent_pin_hash` (`pclink pin-hash` asks for the PIN and prints the
+- Use `parent_pin_hash` (`pcmole pin-hash` asks for the PIN and prints the
   salted value; the older `parent_pin_sha256` is still read) or `parent_pin`; **quote**
   the PIN in YAML (`parent_pin: "0123"`), otherwise a leading zero changes it
   (a warning is logged).
@@ -163,7 +163,7 @@ or by itself (`updates.auto_install`). It runs as SYSTEM, so **whoever can
 publish a release in that repository can run code on the PC** - unless the
 releases are signed (below). What is always checked: HTTPS to GitHub only
 (redirects elsewhere are refused), the SHA-256 GitHub publishes for the file,
-that the archive unpacks inside its staging folder and contains a PC Link
+that the archive unpacks inside its staging folder and contains a PC Mole
 package, and that the package is the announced version and newer than the
 installed one (its `VERSION` file, which the signed catalog covers: an old
 release, with its known faults, cannot be handed out under a new name and no
@@ -175,18 +175,18 @@ for a private repository is sent to `api.github.com` only.
 An update that fails does not leave the PC without limits: the installer
 keeps the previous version until the new one is running and puts it back
 otherwise ([INSTALL.md](INSTALL.md#install-the-standalone-version-recommended)).
-The failure is shown on the *PC Link update* entity and that version is not
+The failure is shown on the *PC Mole update* entity and that version is not
 tried again automatically.
 
 ### Code signature of an update
 
 Before anything from a download runs, its Authenticode signatures are read
-with Windows' own tools (`pclink/codesign.py`):
+with Windows' own tools (`pcmole/codesign.py`):
 
-- **A signed copy stays with its publisher.** When the installed `pclink.exe`
-  carries a valid signature, an update is only installed if `pclink.exe`,
-  `pclink-agent.exe`, the installer script `install.ps1` (which the update
-  runs as SYSTEM) and the package's catalog `pclink.cat` are validly signed
+- **A signed copy stays with its publisher.** When the installed `pcmole.exe`
+  carries a valid signature, an update is only installed if `pcmole.exe`,
+  `pcmole-agent.exe`, the installer script `install.ps1` (which the update
+  runs as SYSTEM) and the package's catalog `pcmole.cat` are validly signed
   by the same certificate (or, after a renewal, one with the same subject,
   issued by the same intermediate certificate authority - the same CA
   certificate, or one with the same name and key - and whose chain ends in
@@ -231,11 +231,11 @@ made by `packaging/make_lock.py`) when that file exists, with the pip that
 comes with the pinned `setup-python` action (it is not upgraded from PyPI). A certificate that Windows does not trust (self-signed) counts
 as not signed until it is installed as trusted on the PC. The result of the
 last check is written to the service log and shown in the attributes of the
-*PC Link update* entity (`signature`; a refusal also in `error`).
+*PC Mole update* entity (`signature`; a refusal also in `error`).
 
 ## The local API
 
-PC Link connects to no broker or cloud service: the local API is its only
+PC Mole connects to no broker or cloud service: the local API is its only
 network surface (besides the outgoing update check and the mDNS announcement).
 
 - Everyone who has the API token can control the PC: shut it down, run the configured `commands:`,
@@ -258,10 +258,10 @@ network surface (besides the outgoing update check and the mDNS announcement).
   admin token can drive a [user simulator](../tools/usersim/README.md) that
   somebody started in a user's session: input, programs, log off. It reaches
   nothing where no simulator runs. The relay passes no token on, and the
-  simulator only accepts a token-less connection that Windows says the PC Link
+  simulator only accepts a token-less connection that Windows says the PC Mole
   service owns. Relayed requests are written to the event log, and in workplace
   mode no screenshot is passed on.
-- **Use HTTPS** when the API is open to the network (`pclink make-cert`,
+- **Use HTTPS** when the API is open to the network (`pcmole make-cert`,
   [API.md](API.md#https)): over plain HTTP every device on the network that
   can listen in reads the token. Home Assistant pins the certificate's
   fingerprint.
@@ -269,14 +269,14 @@ network surface (besides the outgoing update check and the mDNS announcement).
   address out for a minute, answered with 429 and `Retry-After`; the PC itself
   counts as one address, whichever `127.x` or `::1` it uses, and an IPv6
   address by its /64), but a short token is still a weak one: use the
-  one `pclink api-token` prints.
+  one `pcmole api-token` prints.
 - Connections are capped in all and per address (the PC itself again being
   one), and part of the places is kept for connections that show a valid
   token: a flood of connections without one cannot lock Home Assistant out.
 - Nothing else on the PC can take the API's port: it is bound exclusively -
   next to `127.0.0.1` also on `[::1]` (or next to `0.0.0.0` on `[::]`), as
   `localhost` may lead there - and the firewall rule the installers make is for
-  PC Link's program only (`scripts/install-service.ps1` makes none when it
+  PC Mole's program only (`scripts/install-service.ps1` makes none when it
   cannot find that program). (A program of a monitored user listening on that
   port would otherwise be handed Home Assistant's token.)
 - A web page open in a browser on the PC cannot read the API: requests without

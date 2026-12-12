@@ -1,6 +1,6 @@
 from datetime import date, timedelta
 
-from pclink.store import Store
+from pcmole.store import Store
 
 
 def make_store():

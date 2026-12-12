@@ -6,9 +6,73 @@ section of the version being tagged as the release notes.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-12
+
+**PC Link is now called PC Mole.** It does what it did; what changed is the
+name, everywhere. The sections below this one are of the versions that were
+published as PC Link and name things as they were called then.
+
+### Install
+
+- **A PC that runs PC Link** updates itself as before: from its *PC Link
+  update* entity in Home Assistant, or by itself with `updates.auto_install`.
+  This release carries a second download for that,
+  `PCLink-0.7.0-windows-x64.zip`: the same package under the name PC Link's
+  updater looks for. By hand: download `pcmole-0.7.0-windows-x64.zip` below,
+  right-click it, choose **Properties**, tick **Unblock**, extract it and run
+  **install.cmd**. Either way the installer takes PC Link over: see
+  *Changed*. Details:
+  [installation guide](https://github.com/cslehel/home-assistant-pc-mole/blob/main/docs/INSTALL.md).
+- **Home Assistant:** the integration is a new one, `pcmole`; Home Assistant
+  cannot rename an integration that is set up. Update the PCs first, then
+  remove the PC Link entries and the `custom_components/pclink` folder, install
+  PC Mole (`custom_components/pcmole`), restart and add the PCs again, with the
+  tokens they have. The entities come back under the names they had, except
+  the few with the product's name in them (`..._pc_link_update` is now
+  `..._pc_mole_update`, `sensor.pc_link_all_pcs_...` is
+  `sensor.pc_mole_all_pcs_...`). Automations that call `pclink.*` actions or
+  wait for `pclink_event` need the new names.
+  [Home Assistant guide](https://github.com/cslehel/home-assistant-pc-mole/blob/main/docs/HOMEASSISTANT.md).
+- **A Python install** is not taken over: remove the service with the old
+  version (`python -m pclink remove`), move `%ProgramData%\PCLink` to
+  `%ProgramData%\PC Mole`, rename `pclink.db` in it to `pcmole.db`, correct the
+  paths in `config.yaml`, and install the service again
+  (`python -m pcmole install`).
+
+### Changed
+
+- **The name.** On the PC: the service is `pcmole` (shown as *Home Assistant
+  PC Mole*), the program is `C:\Program Files\PC Mole\pcmole.exe` with
+  `pcmole-agent.exe`, and settings, statistics and logs are in
+  `C:\ProgramData\PC Mole` (`pcmole.db`, `logs\pcmole.log`); every user's
+  agent log is in `%LOCALAPPDATA%\PC Mole`. The firewall rule is *PC Mole
+  API*. The Python package and its command are `pcmole`, the environment
+  variable for another configuration file is `PCMOLE_CONFIG`.
+- **In Home Assistant:** the integration's domain, its actions and its event
+  are `pcmole`, `pcmole.*` and `pcmole_event`. The PC announces itself as
+  `_pcmole._tcp`. The entities of the program's own update and mode have the
+  keys `pcmole_update`, `pcmole_update_check`, `pcmole_update_install` and
+  `pcmole_mode`, and every entity's unique id begins with `pcmole_`.
+- **Releases** are `pcmole-<version>-windows-x64.zip`, with a `pcmole` folder
+  in it, from the repository `cslehel/home-assistant-pc-mole` (GitHub passes
+  requests for the old address on).
+- **The installer takes PC Link over.** With PC Link installed and PC Mole
+  not, it stops the PC Link service, copies its data folder to
+  `C:\ProgramData\PC Mole` (the database and the log under their new names,
+  and the paths in `config.yaml` that pointed into the old folder corrected),
+  installs and starts the `pcmole` service, and only then removes the PC Link
+  service, its program folder, its firewall rule and its data folder. Windows
+  Defender exclusions made for PC Link are made for PC Mole. The API's token
+  and certificate stay the same, so Home Assistant reaches the PC as before.
+  When the new service does not start, everything of PC Mole is removed again
+  and PC Link is started as it was.
+- **The integration does not set up a PC that still runs PC Link:** it says
+  that the service is too old, instead of making every entity a second time
+  under its new id.
+
 ### Fixed
 
-- The user state's `administrator` (0.6.7) is `null` for an account PC Link
+- The user state's `administrator` (0.6.7) is `null` for an account PC Mole
   does not check, such as a parent, instead of `false`, which read as "not an
   administrator".
 

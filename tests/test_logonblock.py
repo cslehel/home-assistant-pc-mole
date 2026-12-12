@@ -5,8 +5,8 @@ import subprocess
 
 import pytest
 
-from pclink import logonblock
-from pclink.logonblock import UF_ACCOUNTDISABLE, LogonBlocker, NullBlocker, make_blocker
+from pcmole import logonblock
+from pcmole.logonblock import UF_ACCOUNTDISABLE, LogonBlocker, NullBlocker, make_blocker
 
 
 class FakeNet:

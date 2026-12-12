@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
 import release_notes  # noqa: E402
 
-import pclink  # noqa: E402
+import pcmole  # noqa: E402
 
 
 def _read(*parts: str) -> str:
@@ -22,15 +22,15 @@ def _read(*parts: str) -> str:
 
 
 def test_version_is_the_same_everywhere():
-    manifest = json.loads(_read("custom_components", "pclink", "manifest.json"))["version"]
+    manifest = json.loads(_read("custom_components", "pcmole", "manifest.json"))["version"]
     pyproject = re.search(r'^version\s*=\s*"([^"]+)"', _read("pyproject.toml"), re.M).group(1)
-    assert pclink.__version__ == manifest == pyproject
+    assert pcmole.__version__ == manifest == pyproject
 
 
 def test_changelog_has_notes_for_the_current_version():
-    notes = release_notes.section(_read("CHANGELOG.md"), "v" + pclink.__version__)
+    notes = release_notes.section(_read("CHANGELOG.md"), "v" + pcmole.__version__)
     assert len(notes.strip()) > 100
-    assert f"PCLink-{pclink.__version__}-windows-x64.zip" in notes  # the download it describes
+    assert f"pcmole-{pcmole.__version__}-windows-x64.zip" in notes  # the download it describes
 
 
 def test_release_notes_stop_at_the_next_version():
@@ -43,6 +43,6 @@ def test_release_notes_stop_at_the_next_version():
 
 def test_release_notes_links_are_absolute():
     """Relative links do not resolve on the GitHub release page."""
-    notes = release_notes.section(_read("CHANGELOG.md"), pclink.__version__)
+    notes = release_notes.section(_read("CHANGELOG.md"), pcmole.__version__)
     for target in re.findall(r"\]\(([^)]+)\)", notes):
         assert target.startswith("https://"), target

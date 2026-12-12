@@ -13,8 +13,8 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.update_coordinator import UpdateFailed
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
-from custom_components.pclink.api import PclinkClient, PclinkCommandError, PclinkThrottledError, reply_retry_after
-from custom_components.pclink.const import DOMAIN
+from custom_components.pcmole.api import PcmoleClient, PcmoleCommandError, PcmoleThrottledError, reply_retry_after
+from custom_components.pcmole.const import DOMAIN
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -31,7 +31,7 @@ def throttling(client, seconds=30):
     """Make the fake PC refuse every command with a retry_after, the way the real client reports it."""
     async def command(data):
         client.commands.append(data)
-        raise PclinkThrottledError(f"too many wrong tokens; try again in {seconds} s", float(seconds))
+        raise PcmoleThrottledError(f"too many wrong tokens; try again in {seconds} s", float(seconds))
     client.command = command
 
 
@@ -45,26 +45,26 @@ def test_reply_retry_after() -> None:
 
 
 async def test_client_raises_throttled_for_a_refusal_with_retry_after(hass: HomeAssistant, aioclient_mock) -> None:
-    client = PclinkClient(async_get_clientsession(hass), "192.168.1.50", 47392, "secret")
+    client = PcmoleClient(async_get_clientsession(hass), "192.168.1.50", 47392, "secret")
     aioclient_mock.post("http://192.168.1.50:47392/api/command",
                         json={"ok": False, "error": "too many wrong tokens; try again in 20 s", "retry_after": 20})
-    with pytest.raises(PclinkThrottledError) as caught:
+    with pytest.raises(PcmoleThrottledError) as caught:
         await client.command({"action": "lock"})
     assert caught.value.retry_after == 20 and "try again in 20 s" in str(caught.value)
     # send() still returns the answer as it is
     assert (await client.send({"action": "lock"}))["retry_after"] == 20
     aioclient_mock.clear_requests()
     aioclient_mock.post("http://192.168.1.50:47392/api/command", json={"ok": False, "error": "parent pin required"})
-    with pytest.raises(PclinkCommandError) as caught:
+    with pytest.raises(PcmoleCommandError) as caught:
         await client.command({"action": "lock"})
-    assert not isinstance(caught.value, PclinkThrottledError)
+    assert not isinstance(caught.value, PcmoleThrottledError)
 
 
 async def test_rest_429_on_a_command_is_throttled(hass: HomeAssistant, aioclient_mock) -> None:
-    client = PclinkClient(async_get_clientsession(hass), "192.168.1.50", 47392, "secret")
+    client = PcmoleClient(async_get_clientsession(hass), "192.168.1.50", 47392, "secret")
     aioclient_mock.post("http://192.168.1.50:47392/api/command", status=429, headers={"Retry-After": "17"},
                         json={"error": "too many wrong tokens; try again in 17 s"})
-    with pytest.raises(PclinkThrottledError) as caught:
+    with pytest.raises(PcmoleThrottledError) as caught:
         await client.command({"action": "lock"})
     assert caught.value.retry_after == 17
 
@@ -121,7 +121,7 @@ async def test_a_refusal_with_retry_after_from_send_also_holds(hass: HomeAssista
         return {"ok": False, "error": "try again in 60 s", "retry_after": 60}
     client.send = send
     assert (await coordinator.async_send({"action": "peer_usage", "peers": {}}))["retry_after"] == 60
-    with pytest.raises(PclinkThrottledError):
+    with pytest.raises(PcmoleThrottledError):
         await coordinator.async_send({"action": "peer_usage", "peers": {}})
     assert len(client.commands) == 1
 
@@ -147,7 +147,7 @@ async def test_no_poll_while_the_pc_asked_to_wait(hass: HomeAssistant, fake_clie
     assert calls == [1]
     # a 429 on the poll starts the hold
     async def throttled():
-        raise PclinkThrottledError("too many wrong tokens", 40)
+        raise PcmoleThrottledError("too many wrong tokens", 40)
     client.health = throttled
     with pytest.raises(UpdateFailed):
         await coordinator._async_update_data()
@@ -163,13 +163,13 @@ async def test_a_throttled_socket_answer_holds_commands(hass: HomeAssistant, fak
                     "retry_after": 25})
     await hass.async_block_till_done()
     assert coordinator.throttled_for() > 20
-    with pytest.raises(PclinkThrottledError):
+    with pytest.raises(PcmoleThrottledError):
         await coordinator.async_command({"action": "lock"})
     assert client.commands == []
 
 
 def test_the_throttled_message_is_in_the_strings() -> None:
     for name in ("strings.json", os.path.join("translations", "en.json")):
-        with open(os.path.join(ROOT, "custom_components", "pclink", name), encoding="utf-8") as fh:
+        with open(os.path.join(ROOT, "custom_components", "pcmole", name), encoding="utf-8") as fh:
             message = json.load(fh)["exceptions"]["throttled"]["message"]
         assert "{pc}" in message and "{seconds}" in message

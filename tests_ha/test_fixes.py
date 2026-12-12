@@ -19,17 +19,17 @@ from homeassistant.helpers import device_registry as dr, entity_registry as er, 
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import MockConfigEntry, async_capture_events, async_get_device_automations
 
-from custom_components.pclink import button as button_module
-from custom_components.pclink.api import (
-    PclinkAuthError,
-    PclinkClient,
-    PclinkConnectionError,
+from custom_components.pcmole import button as button_module
+from custom_components.pcmole.api import (
+    PcmoleAuthError,
+    PcmoleClient,
+    PcmoleConnectionError,
     normalize_fingerprint,
     split_address,
 )
-from custom_components.pclink.const import DOMAIN, EVENT_TYPE, ROLLUP_UNIQUE_PREFIX
-from custom_components.pclink.diagnostics import async_get_config_entry_diagnostics
-from custom_components.pclink.rollup import build_rollup, get_hub
+from custom_components.pcmole.const import DOMAIN, EVENT_TYPE, ROLLUP_UNIQUE_PREFIX
+from custom_components.pcmole.diagnostics import async_get_config_entry_diagnostics
+from custom_components.pcmole.rollup import build_rollup, get_hub
 
 from conftest import make_catalog, make_state
 from test_rollup import add_pc, rollup_device, rollup_entities, several_pcs, the_rollup_entry
@@ -75,7 +75,7 @@ async def test_a_different_pc_is_ignored_and_reported(hass: HomeAssistant, fake_
     client.ws.push({"type": "hello", "writable": True, "status": {**client.health_doc, "device": "den", "name": "Den"}})
     client.ws.push({"type": "state", "pc": {"cpu_percent": 99}, "users": {}})
     client.ws.push({"type": "entities", "device": {}, "users": {}, "entities": [
-        {"unique_id": "pclink_den_cpu_percent", "key": "cpu_percent", "platform": "sensor", "name": "CPU usage", "value": "cpu_percent"}]})
+        {"unique_id": "pcmole_den_cpu_percent", "key": "cpu_percent", "platform": "sensor", "name": "CPU usage", "value": "cpu_percent"}]})
     await hass.async_block_till_done()
     assert coordinator.wrong_pc == {"device": "den", "name": "Den"} and not coordinator.online
     assert hass.states.get("sensor.testpc_cpu_usage").state == "unavailable"       # not 99: its state is not taken
@@ -168,7 +168,7 @@ async def test_catalog_is_fetched_when_the_state_names_another_hash(hass: HomeAs
     client.entities = counted
     pc, users = make_state()
     client.catalog["hash"] = "h2"
-    client.catalog["entities"].append({"unique_id": "pclink_testpc_hw_cpu_temp", "key": "hw_cpu_temp", "platform": "sensor",
+    client.catalog["entities"].append({"unique_id": "pcmole_testpc_hw_cpu_temp", "key": "hw_cpu_temp", "platform": "sensor",
                                        "name": "CPU temperature", "value": "hw_cpu_temp", "unit": "°C", "source": "pc"})
     hello(client)
     client.ws.push({"type": "state", "pc": {**pc, "catalog_hash": "h2", "hw_cpu_temp": 51}, "users": users})
@@ -196,7 +196,7 @@ async def test_old_service_new_hardware_sensors_trigger_a_refresh(hass: HomeAssi
     coordinator._catalog_min_wait = 0
     pc, users = make_state()
     assert coordinator._state_catalog_signature()[1] is False           # nothing hardware-related in the state
-    client.catalog["entities"].append({"unique_id": "pclink_testpc_hw_fan", "key": "hw_fan", "platform": "sensor", "name": "Fan",
+    client.catalog["entities"].append({"unique_id": "pcmole_testpc_hw_fan", "key": "hw_fan", "platform": "sensor", "name": "Fan",
                                        "value": "hw_fan", "unit": "RPM", "source": "pc"})
     hello(client)
     client.ws.push({"type": "state", "pc": {**pc, "hw_fan": 900, "hw_sensor_count": 1}, "users": users})   # no catalog_hash
@@ -244,7 +244,7 @@ async def test_an_empty_catalog_never_starts_the_removal_countdown(hass: HomeAss
     catalog["entities"] = [e for e in catalog["entities"] if e["key"] != "reboot"]
     client.ws.push({"type": "entities", **catalog})
     await hass.async_block_till_done()
-    assert set(coordinator._missing) == {"pclink_testpc_reboot"}
+    assert set(coordinator._missing) == {"pcmole_testpc_reboot"}
 
 
 # -- 4 / C12: events recorded while disconnected are replayed ------------------------------------
@@ -305,7 +305,7 @@ async def test_all_pcs_device_fans_out_or_is_refused(hass: HomeAssistant, fake_c
         assert testpc.commands[-1] == {"action": "lock", "user": "kevin"} == den.commands[-1]
         # the same through target: (an entity of the roll-up) and with an ordinary PC next to it
         await hass.services.async_call(DOMAIN, "notify", {"message": "Dinner"},
-                                       target={"entity_id": "sensor.pc_link_all_pcs_pcs_online"}, blocking=True)
+                                       target={"entity_id": "sensor.pc_mole_all_pcs_pcs_online"}, blocking=True)
         assert testpc.commands[-1] == {"action": "notify", "message": "Dinner"} == den.commands[-1]
         sent = (len(testpc.commands), len(den.commands))
         with pytest.raises(ServiceValidationError, match="all PCs"):
@@ -317,7 +317,7 @@ async def test_all_pcs_device_fans_out_or_is_refused(hass: HomeAssistant, fake_c
         await hass.services.async_call(DOMAIN, "add_minutes", {"user": "kevin", "minutes": 10},
                                        target={"entity_id": "sensor.den_cpu_usage"}, blocking=True)
         assert den.commands[-1] == {"action": "add_minutes", "user": "kevin", "minutes": 10.0} and len(testpc.commands) == sent[0]
-        with pytest.raises(ServiceValidationError, match="not a PC Link entity"):
+        with pytest.raises(ServiceValidationError, match="not a PC Mole entity"):
             await hass.services.async_call(DOMAIN, "lock", {}, target={"entity_id": "sun.sun"}, blocking=True)
         # the roll-up device offers no device triggers (no PC's events are its own)
         from homeassistant.components.device_automation import DeviceAutomationType
@@ -346,7 +346,7 @@ async def test_answer_time_request_and_pin_fields(hass: HomeAssistant, fake_clie
     ]
     import yaml
 
-    with open(os.path.join(ROOT, "custom_components", "pclink", "services.yaml"), encoding="utf-8") as fh:
+    with open(os.path.join(ROOT, "custom_components", "pcmole", "services.yaml"), encoding="utf-8") as fh:
         fields = yaml.safe_load(fh)
     assert set(fields["answer_time_request"]["fields"]) == {"device_id", "user", "approve", "minutes", "pin"}
     assert "pin" in fields["parent_present"]["fields"] and "pin" in fields["focus"]["fields"]
@@ -355,10 +355,10 @@ async def test_answer_time_request_and_pin_fields(hass: HomeAssistant, fake_clie
 # -- 6: update progress --------------------------------------------------------------------------
 def _push_update(client, **pc_extra) -> None:
     catalog = make_catalog()
-    catalog["entities"].append({**UPDATE, "release_notes": "pclink_update_notes", "percentage": "pclink_update_percent"})
+    catalog["entities"].append({**UPDATE, "release_notes": "pcmole_update_notes", "percentage": "pcmole_update_percent"})
     pc, users = make_state()
-    pc.update({"pclink_installed_version": "0.3.0", "pclink_latest_version": "0.4.0", "pclink_update_in_progress": False,
-               "pclink_update_notes": "## 0.4.0\n- better", **pc_extra})
+    pc.update({"pcmole_installed_version": "0.3.0", "pcmole_latest_version": "0.4.0", "pcmole_update_in_progress": False,
+               "pcmole_update_notes": "## 0.4.0\n- better", **pc_extra})
     client.ws.push({"type": "entities", **catalog})
     client.ws.push({"type": "state", "pc": pc, "users": users})
 
@@ -372,40 +372,40 @@ async def test_update_shows_the_pcs_progress_and_survives_a_dropped_connection(h
     hello(client)
     _push_update(client)
     await hass.async_block_till_done()
-    entity_id = "update.testpc_pc_link_update"
+    entity_id = "update.testpc_pc_mole_update"
     state = hass.states.get(entity_id)
     features = UpdateEntityFeature(state.attributes["supported_features"])
     assert UpdateEntityFeature.INSTALL in features and UpdateEntityFeature.PROGRESS in features and UpdateEntityFeature.RELEASE_NOTES in features
     assert state.attributes["in_progress"] is False
-    assert await coordinator.live["pclink_update"].async_release_notes() == "## 0.4.0\n- better"
+    assert await coordinator.live["pcmole_update"].async_release_notes() == "## 0.4.0\n- better"
     # the PC reports the download / installation: shown for as long as it lasts
-    _push_update(client, pclink_update_in_progress=True, pclink_update_percent=40)
+    _push_update(client, pcmole_update_in_progress=True, pcmole_update_percent=40)
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).attributes["in_progress"] is True
-    assert coordinator.live["pclink_update"].update_percentage == 40
+    assert coordinator.live["pcmole_update"].update_percentage == 40
     _push_update(client)
     await hass.async_block_till_done()
     assert hass.states.get(entity_id).attributes["in_progress"] is False
 
     # the installer stops the service before the answer is out: in progress, not an error
     async def dropped(data):
-        raise PclinkConnectionError("connection reset")
+        raise PcmoleConnectionError("connection reset")
 
     with patch.object(client, "command", dropped):
         await hass.services.async_call("update", "install", {"entity_id": entity_id}, blocking=True)
     assert hass.states.get(entity_id).attributes["in_progress"] is True
     # back with the new version: done
-    _push_update(client, pclink_installed_version="0.4.0")
+    _push_update(client, pcmole_installed_version="0.4.0")
     await hass.async_block_till_done()
     state = hass.states.get(entity_id)
     assert state.state == "off" and state.attributes["in_progress"] is False
     # a PC that was not reachable in the first place still is an error
-    client.fail = PclinkConnectionError("gone")
+    client.fail = PcmoleConnectionError("gone")
     await client.ws.close()
     await hass.async_block_till_done()
     assert not coordinator.online
     with pytest.raises(HomeAssistantError):
-        await coordinator.live["pclink_update"].async_install(None, False)
+        await coordinator.live["pcmole_update"].async_install(None, False)
 
 
 # -- 8 / 10 / 23: the roll-up --------------------------------------------------------------------
@@ -423,7 +423,7 @@ async def test_rollup_total_keeps_the_minutes_of_a_pc_that_is_off_at_start(hass:
     with several_pcs(fake_client):
         await add_pc(hass, "192.168.1.50")
         second = await add_pc(hass, "192.168.1.51")
-        total = hass.states.get("sensor.pc_link_all_pcs_kevin_total_time_today")
+        total = hass.states.get("sensor.pc_mole_all_pcs_kevin_total_time_today")
         assert total.state == "42.5" and total.attributes["state_class"] == "total"
         assert dt_util.parse_datetime(total.attributes["last_reset"]) == dt_util.start_of_local_day()
         # Den is switched off and Home Assistant restarts (here: the entry is set up again)
@@ -431,14 +431,14 @@ async def test_rollup_total_keeps_the_minutes_of_a_pc_that_is_off_at_start(hass:
         await hass.async_block_till_done()
 
         async def unreachable(self):
-            raise PclinkConnectionError("PC is off")
+            raise PcmoleConnectionError("PC is off")
 
         den_class = type(next(c for c in fake_client.instances if c.host == "192.168.1.51"))
         original = den_class.health
 
         async def health(self):
             if self.host == "192.168.1.51":
-                raise PclinkConnectionError("PC is off")
+                raise PcmoleConnectionError("PC is off")
             return await original(self)
 
         with patch.object(den_class, "health", health), patch.object(den_class, "ws_connect", unreachable):
@@ -447,9 +447,9 @@ async def test_rollup_total_keeps_the_minutes_of_a_pc_that_is_off_at_start(hass:
             den = hass.data[DOMAIN][second.entry_id]
             assert not den.online and den.users["kevin"]["used_minutes"] == 12.5
             assert set(den.users["kevin"]) <= {"name", "date", "used_minutes", "gaming_minutes", "browsing_minutes", "history"}
-            total = hass.states.get("sensor.pc_link_all_pcs_kevin_total_time_today")
+            total = hass.states.get("sensor.pc_mole_all_pcs_kevin_total_time_today")
             assert total.state == "42.5" and total.attributes["per_pc"] == {"TestPC": 30, "Den": 12.5}
-            assert hass.states.get("sensor.pc_link_all_pcs_pcs_online").state == "1"
+            assert hass.states.get("sensor.pc_mole_all_pcs_pcs_online").state == "1"
             assert await hass.config_entries.async_unload(second.entry_id)
             await hass.async_block_till_done()
 
@@ -463,13 +463,13 @@ async def test_rollup_is_removed_when_one_pc_is_left(hass: HomeAssistant, fake_c
         assert await hass.config_entries.async_remove(first.entry_id)
         await hass.async_block_till_done()
         assert rollup_entities(hass) == {} and get_hub(hass).owner_entry_id is None
-        assert hass.states.get("sensor.pc_link_all_pcs_pcs_online") is None
+        assert hass.states.get("sensor.pc_mole_all_pcs_pcs_online") is None
         assert the_rollup_entry(hass) is None and rollup_device(hass) is None
         assert hass.states.get("sensor.den_cpu_usage").state == "12.5"
 
 
 async def test_rollup_entities_of_a_user_no_pc_knows_are_removed_after_the_grace_period(hass: HomeAssistant, fake_client, entry_data) -> None:
-    from custom_components.pclink import rollup
+    from custom_components.pcmole import rollup
 
     with several_pcs(fake_client):
         await add_pc(hass, "192.168.1.50")
@@ -501,7 +501,7 @@ async def test_failed_peer_usage_backs_off_and_asks_for_a_new_token(hass: HomeAs
 
         async def rejected(data):
             attempts.append(data)
-            raise PclinkAuthError("token rejected")
+            raise PcmoleAuthError("token rejected")
 
         hub = get_hub(hass)
         with patch.object(den, "send", rejected):
@@ -557,7 +557,7 @@ async def test_select_entities(hass: HomeAssistant, fake_client, entry_data) -> 
     await setup_entry(hass, entry_data)
     client = fake_client.instances[-1]
     catalog = make_catalog()
-    catalog["entities"].append({"unique_id": "pclink_testpc_user_kevin_mode", "key": "user_kevin_mode", "platform": "select",
+    catalog["entities"].append({"unique_id": "pcmole_testpc_user_kevin_mode", "key": "user_kevin_mode", "platform": "select",
                                "name": "kevin mode", "value": "mode", "options": ["school", "holiday", "weekend"],
                                "category": "config", "command": "user_kevin_mode", "source": "user", "user": "kevin"})
     users = json.loads(json.dumps(client.user_state))
@@ -591,7 +591,7 @@ async def test_stored_state_is_removed_with_the_entry_and_a_damaged_one_is_ignor
     hass_storage[key]["data"].update(health=["not", "a", "dict"], mac=17, users="nobody", last_event_ts="yesterday", events_seen=[[1], "x"])
 
     async def unreachable(self):
-        raise PclinkConnectionError("PC is off")
+        raise PcmoleConnectionError("PC is off")
 
     with patch.object(fake_client, "health", unreachable), patch.object(fake_client, "ws_connect", unreachable):
         assert await hass.config_entries.async_setup(entry.entry_id)
@@ -653,7 +653,7 @@ async def test_client_https_fingerprint_and_auth_probe() -> None:
     import aiohttp
 
     session = _Session({"/api/auth": _Response(200, b'{"ok": true, "writable": true, "admin": false}')})
-    client = PclinkClient(session, "192.168.1.50", 47392, "secret", True, "AB:" * 31 + "AB")  # type: ignore[arg-type]
+    client = PcmoleClient(session, "192.168.1.50", 47392, "secret", True, "AB:" * 31 + "AB")  # type: ignore[arg-type]
     assert client.base_url == "https://192.168.1.50:47392" and client.ws_url == "wss://192.168.1.50:47392/api/ws"
     assert await client.check_write_auth() == {"writable": True, "admin": False, "config_edit": False}
     method, url, kwargs = session.calls[-1]
@@ -661,14 +661,14 @@ async def test_client_https_fingerprint_and_auth_probe() -> None:
     assert kwargs["ssl"].fingerprint == bytes.fromhex(FP) and len(session.calls) == 1      # config.yaml is not fetched
     # the read-only token is recognised as such
     session.answers["/api/auth"] = _Response(200, b'{"ok": true, "writable": false, "admin": false}')
-    with pytest.raises(PclinkAuthError):
+    with pytest.raises(PcmoleAuthError):
         await client.check_write_auth()
     session.answers["/api/auth"] = _Response(401, b"{}")
-    with pytest.raises(PclinkAuthError):
+    with pytest.raises(PcmoleAuthError):
         await client.check_write_auth()
     # a plain-HTTP client is asked exactly as before: no ssl argument at all
     plain_session = _Session({})
-    plain = PclinkClient(plain_session, "192.168.1.50", 47392, "secret")  # type: ignore[arg-type]
+    plain = PcmoleClient(plain_session, "192.168.1.50", 47392, "secret")  # type: ignore[arg-type]
     await plain.check_write_auth()   # an old service: /api/auth and /api/config both unknown -> inconclusive, accepted
     assert plain.base_url == "http://192.168.1.50:47392" and all("ssl" not in kwargs for _m, _u, kwargs in plain_session.calls)
     assert [url.rsplit("/", 1)[1] for _m, url, _k in plain_session.calls] == ["auth", "config"]
@@ -693,7 +693,7 @@ async def test_user_flow_accepts_a_pasted_url_and_https(hass: HomeAssistant, fak
 def _announcement(host: str, **props: str) -> ZeroconfServiceInfo:
     return ZeroconfServiceInfo(
         ip_address=ip_address(host), ip_addresses=[ip_address(host)], hostname="family-pc.local.",
-        name="TestPC._pclink._tcp.local.", port=47392, type="_pclink._tcp.local.",
+        name="TestPC._pcmole._tcp.local.", port=47392, type="_pcmole._tcp.local.",
         properties={"id": "testpc", "name": "TestPC", "version": "0.4.0", "path": "/api", **props})
 
 
@@ -708,7 +708,7 @@ async def test_zeroconf_takes_https_from_the_announcement(hass: HomeAssistant, f
 
 # -- 19: a known PC announces itself at a new address --------------------------------------------------
 async def test_moved_pc_raises_a_repair_that_reconfigures_it(hass: HomeAssistant, fake_client, entry_data) -> None:
-    from custom_components.pclink.repairs import async_create_fix_flow
+    from custom_components.pcmole.repairs import async_create_fix_flow
 
     entry = MockConfigEntry(domain=DOMAIN, unique_id="testpc", title="TestPC", data={**entry_data, "host": "10.0.0.9"})
     entry.add_to_hass(hass)                      # not loaded: the PC cannot be reached at 10.0.0.9
@@ -784,15 +784,15 @@ async def test_wake_uses_the_broadcast_address_the_pc_reports(hass: HomeAssistan
 def test_strings_cover_actions_triggers_and_repairs() -> None:
     import yaml
 
-    base = os.path.join(ROOT, "custom_components", "pclink")
+    base = os.path.join(ROOT, "custom_components", "pcmole")
     with open(os.path.join(base, "strings.json"), encoding="utf-8") as fh:
         strings = json.load(fh)
     with open(os.path.join(base, "translations", "en.json"), encoding="utf-8") as fh:
         assert json.load(fh) == strings
     with open(os.path.join(base, "services.yaml"), encoding="utf-8") as fh:
         services = yaml.safe_load(fh)
-    from custom_components.pclink.const import PC_TRIGGERS, USER_TRIGGERS
-    from custom_components.pclink.services import ALL_PCS_ACTIONS, SERVICES
+    from custom_components.pcmole.const import PC_TRIGGERS, USER_TRIGGERS
+    from custom_components.pcmole.services import ALL_PCS_ACTIONS, SERVICES
 
     assert set(services) == set(strings["services"]) == set(SERVICES)
     for name, spec in services.items():
