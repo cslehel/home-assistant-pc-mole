@@ -107,7 +107,8 @@ def test_new_user_entities_follow_policy():
 
 # -- catalog for the native integration (GET /api/entities) ----------------------------------------
 
-CATALOG_PLATFORMS = {"sensor", "binary_sensor", "switch", "number", "button", "text", "camera", "update", "select"}
+CATALOG_PLATFORMS = {"sensor", "binary_sensor", "switch", "number", "button", "text", "camera", "update", "select",
+                     "time"}
 
 
 def test_pc_catalog_entries_are_transport_neutral():

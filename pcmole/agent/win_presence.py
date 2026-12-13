@@ -28,7 +28,7 @@ import sys
 import threading
 import time
 from ctypes import wintypes
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 log = logging.getLogger(__name__)
 
@@ -43,7 +43,23 @@ WM_POWERBROADCAST = 0x0218
 PBT_POWERSETTINGCHANGE = 0x8013
 WM_CLOSE = 0x0010
 WM_DESTROY = 0x0002
+WM_QUERYENDSESSION = 0x0011
+WM_ENDSESSION = 0x0016
+ENDSESSION_CLOSEAPP = 0x00000001      # the Restart Manager closes the program (an update): the session goes on
 DEVICE_NOTIFY_WINDOW_HANDLE = 0
+
+
+def session_end_news(msg: int, wparam: Any, lparam: Any) -> Optional[bool]:
+    """What a window message says about the end of this session (pure; unit-tested): True - Windows is ending
+    it (a sign-out, also one a scheduled task starts, or a shutdown); False - a sign-out it announced was
+    cancelled; None - nothing (another message, or the Restart Manager closing this one program)."""
+    if msg not in (WM_QUERYENDSESSION, WM_ENDSESSION):
+        return None
+    if int(lparam or 0) & ENDSESSION_CLOSEAPP:
+        return None
+    if msg == WM_QUERYENDSESSION:
+        return True
+    return bool(wparam)
 
 # SHQueryUserNotificationState
 QUNS_NOT_PRESENT = 1
@@ -308,11 +324,14 @@ class ControllerActivity:
 # -- display / user presence notifications --------------------------------------------------
 
 class DisplayStateMonitor:
-    """Hidden top-level window receiving WM_POWERBROADCAST power-setting changes."""
+    """Hidden top-level window receiving WM_POWERBROADCAST power-setting changes - and, being a top-level
+    window, Windows' word that the session ends (WM_QUERYENDSESSION / WM_ENDSESSION), passed to
+    ``on_session_end``."""
 
     def __init__(self):
         self.display_state: Optional[str] = None   # on | off | dimmed
         self.user_present: Optional[bool] = None
+        self.on_session_end: Optional[Callable[[bool], None]] = None
         self._hwnd = None
         self._thread: Optional[threading.Thread] = None
         self._ready = threading.Event()
@@ -369,6 +388,9 @@ class DisplayStateMonitor:
                 if msg == WM_DESTROY:
                     user32.PostQuitMessage(0)
                     return 0
+                if msg in (WM_QUERYENDSESSION, WM_ENDSESSION):
+                    self.session_end(msg, wparam, lparam)
+                    return 1 if msg == WM_QUERYENDSESSION else 0   # never in a sign-out's way
             except Exception:  # noqa: BLE001
                 log.debug("power notification handling failed", exc_info=True)
             return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -419,6 +441,13 @@ class DisplayStateMonitor:
                     user32.UnregisterPowerSettingNotification(h)
                 except Exception:  # noqa: BLE001
                     pass
+
+    def session_end(self, msg: int, wparam: Any, lparam: Any) -> None:
+        """A message about the end of the session: passed on when it says something (separated out so it is
+        unit-testable)."""
+        news = session_end_news(msg, wparam, lparam)
+        if news is not None and self.on_session_end is not None:
+            self.on_session_end(news)
 
     def _on_setting(self, setting: "_POWERBROADCAST_SETTING") -> None:
         guid = str(setting.PowerSetting).upper()

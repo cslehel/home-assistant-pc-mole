@@ -24,8 +24,8 @@ from .workplace import hours_summary, redact_report
 
 from .corebase import (
     AGENT_EXIT_LIMIT, AGENT_EXIT_WINDOW, AGENT_MESSAGE_BURST, AGENT_MESSAGE_WINDOW, LOCK_CONFIRM_SECONDS,
-    LOCK_RETRY_SECONDS, NEVER, NOTIFY_ACK_SECONDS, SETTING_TIME_REQUEST, SETTING_TIME_REQUEST_COUNT,
-    SETTING_TIME_REQUEST_LAST, _AgentSlot, _clean, _front, _int_or_none,
+    LOCK_RETRY_SECONDS, NEVER, NOTIFY_ACK_SECONDS, SESSION_ENDING_HOLD_SECONDS, SETTING_TIME_REQUEST,
+    SETTING_TIME_REQUEST_COUNT, SETTING_TIME_REQUEST_LAST, _AgentSlot, _clean, _front, _int_or_none,
 )
 
 log = logging.getLogger("pcmole.core")   # one logger for the orchestrator, whatever file a part is in
@@ -62,7 +62,8 @@ class AgentLinkMixin:
         the main loop.  Only the kinds we ask for are taken, and only so many per agent:
         the rest is dropped here, before it costs the main loop anything."""
         kind = message.get("type") if isinstance(message, dict) else None
-        if kind not in ("screenshot", "closed", "notified", "time_request", "oversized", "lock_result", "my_data"):
+        if kind not in ("screenshot", "closed", "notified", "time_request", "oversized", "lock_result", "my_data",
+                        "session_ending"):
             return
         if kind == "lock_result" and session_id not in self._lock_requested:
             return
@@ -137,12 +138,15 @@ class AgentLinkMixin:
                     self._end_agent(slot)
                 del self._agents[sid]
                 continue
+            ending = self._session_is_ending(sid, slot, mono, session)
             if slot.handle is None:
                 continue
             if not self.launcher.alive(slot.handle):
                 self.launcher.release(slot.handle)
                 self._agent_gone(sid, slot, mono)
-                if sid in active and not slot.expected_exit:
+                if ending:
+                    log.info("agent for session %s ended with the session's sign-out; no new one while it ends", sid)
+                elif sid in active and not slot.expected_exit:
                     log.info("agent for session %s exited; will relaunch", sid)
                     slot.exits = [t for t in slot.exits if mono - t < AGENT_EXIT_WINDOW] + [mono]
                     if len(slot.exits) > AGENT_EXIT_LIMIT:
@@ -150,6 +154,8 @@ class AgentLinkMixin:
                                           f"the agent in session {sid} exited {len(slot.exits)} times in "
                                           f"{int(AGENT_EXIT_WINDOW // 60)} minutes")
                 slot.expected_exit = False
+            elif ending:
+                pass   # Windows is ending the session: an agent that stopped reporting is no reason for a new one
             elif sid in active and watchdog > 0 and mono - max(slot.launched_at, slot.last_report) > watchdog:
                 # alive but silent (hung, or suspended by its user): a new one takes its place
                 log.warning("agent for session %s (%s) has been silent for %d s; restarting it",
@@ -162,14 +168,52 @@ class AgentLinkMixin:
             if slot is None:
                 slot = _AgentSlot(backoff=self.cfg.agent.relaunch_backoff_seconds, user=session.user)
                 self._agents[sid] = slot
-            if slot.handle is not None or mono < slot.next_launch:
-                continue
+            if slot.handle is not None or mono < slot.next_launch or self._session_is_ending(sid, slot, mono, session):
+                continue   # (an agent started into a session that is signing out only stands in its way)
             slot.token = secrets.token_urlsafe(24)
             slot.handle = self.launcher.launch(sid, slot.token, session.user)
             slot.launched_at = slot.last_report = mono
             slot.next_launch = mono + slot.backoff
             if slot.handle is None:
                 slot.backoff = min(slot.backoff * 2, self.cfg.agent.relaunch_backoff_max_seconds)
+
+    def _session_ending(self, session_id: int, ending: bool) -> None:
+        """The agent says Windows is ending its session (a sign-out - also one a scheduled task or a script
+        starts - or a shutdown), or that a sign-out it announced was cancelled.
+
+        It is ended with the session right after: that is no tampering, and a new agent started into a
+        session that is signing out only stands in the sign-out's way. Neither happens while the session
+        ends, for SESSION_ENDING_HOLD_SECONDS at most; a session still there after that is handled as any
+        other. ``agent.required`` is not affected: a seat without an agent is still locked."""
+        slot = self._agents.get(session_id)
+        if slot is None:
+            return
+        if ending:
+            if slot.ending_since == NEVER:
+                log.info("session %s (%s) is ending: its agent goes with it and is not started again while it ends",
+                         session_id, slot.user)
+                session = self._session_by_id(session_id)
+                slot.ending_logon = session.logon_time if session is not None else None
+            slot.ending_since = self._mono()
+        elif slot.ending_since != NEVER:
+            log.info("session %s (%s): the sign-out was cancelled", session_id, slot.user)
+            slot.ending_since, slot.ending_logon = NEVER, None
+
+    def _session_is_ending(self, session_id: int, slot: _AgentSlot, mono: float,
+                           session: Optional[SessionInfo] = None) -> bool:
+        """Is Windows ending this session, as its agent said not long ago?  Not when the session that is
+        there now is another logon under the same number."""
+        if slot.ending_since == NEVER:
+            return False
+        renewed = (session is not None and session.logon_time is not None and slot.ending_logon is not None
+                   and session.logon_time != slot.ending_logon)
+        if mono - slot.ending_since < SESSION_ENDING_HOLD_SECONDS and not renewed:
+            return True
+        if not renewed:
+            log.warning("session %s (%s) said it was ending %d s ago and is still here; its agent is handled as "
+                        "usual again", session_id, slot.user, int(mono - slot.ending_since))
+        slot.ending_since, slot.ending_logon = NEVER, None
+        return False
 
     def _require_agents(self, now: datetime, by_user: dict[str, list[SessionInfo]], mono: float) -> None:
         """``agent.required``: a seat in use by a limited user who has rules, blocked items or
@@ -604,6 +648,8 @@ class AgentLinkMixin:
             self._time_request(session_id, message.get("minutes"))
         elif kind == "my_data":
             self._my_data_request(session_id)
+        elif kind == "session_ending":
+            self._session_ending(session_id, message.get("ending") is not False)
         elif kind == "oversized":
             # the agent sent a line the IPC refused - in practice a screenshot too large to carry
             for req_id, info in [(r, i) for r, i in self._pending_screenshots.items() if i["session"] == session_id]:

@@ -2082,6 +2082,7 @@
         "bedtime": {},
         "daily_limit_minutes": {},
         "rollover_max_minutes": {},
+        "sign_in_hours": {},
         "wake_time": {},
         "weekly_limit_minutes": {}
       },
@@ -2267,6 +2268,7 @@
             }
           ]
         },
+        "sign_in_hours": {},
         "unlimited": {},
         "wake": {},
         "wake_time": {},

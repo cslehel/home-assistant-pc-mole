@@ -51,6 +51,7 @@ ALL_PCS_ACTIONS = frozenset({
     "block", "unblock", "focus", "focus_off", "extend_bedtime", "breaks", "rule_enabled", "set_rule", "remove_rule",
     "block_item", "unblock_item", "notify", "logoff", "lock", "display", "volume", "close_app", "power",
     "pin", "pin_lock", "parent_present", "usage_report", "reload_config", "set_profile", "set_workplace",
+    "set_sign_in_hours",
 })
 
 Builder = Callable[[dict[str, Any]], "dict[str, Any] | list[dict[str, Any]]"]
@@ -126,6 +127,15 @@ _WORKPLACE_KEYS = ("work_apps", "work_sites", "work_categories", "work_hours", "
 _WORKPLACE_FIELDS = ("work_apps", "work_sites", "work_categories", "work_hours")
 
 
+def _set_sign_in_hours(data: dict[str, Any]) -> dict[str, Any]:
+    """Every day from ``start`` to ``end`` (an end before the start is after midnight); neither:
+    the sign-in hours from the PC's configuration apply again."""
+    payload: dict[str, Any] = {"action": "set_sign_in_hours", "user": data[ATTR_USER]}
+    if "start" in data:
+        payload["hours"] = f"{data['start'].strftime('%H:%M')}-{data['end'].strftime('%H:%M')}"
+    return payload
+
+
 def _set_workplace(data: dict[str, Any]) -> dict[str, Any]:
     return {"action": "set_workplace", **{k: data[k] for k in _WORKPLACE_KEYS if k in data}}
 
@@ -140,6 +150,9 @@ SERVICES: dict[str, tuple[dict, Builder, SupportsResponse]] = {
     "set_limit": ({**_USER, vol.Required("scope"): vol.In(["today", "weekday", "weekend", "weekly"]),
                    vol.Optional("minutes"): _LIMIT_MINUTES}, _set_limit, SupportsResponse.NONE),
     "clear_overrides": (dict(_USER), _cmd("clear_overrides"), SupportsResponse.NONE),
+    # both ends or neither (back to the PC's configuration)
+    "set_sign_in_hours": ({**_USER, vol.Inclusive("start", "sign_in_hours"): cv.time,
+                           vol.Inclusive("end", "sign_in_hours"): cv.time}, _set_sign_in_hours, SupportsResponse.NONE),
     # with minutes or until the pause ends by itself (the PC refuses both at once)
     "block": ({**_USER, vol.Optional("minutes"): vol.All(vol.Coerce(float), vol.Range(min=1, max=44640)),
                vol.Optional("until"): vol.Any(cv.string, vol.Coerce(float))},

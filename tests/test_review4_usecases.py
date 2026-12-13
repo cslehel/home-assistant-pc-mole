@@ -511,6 +511,8 @@ def command_values(entry: dict) -> list:
         return [entry.get("min", 0), entry.get("max", 100)]
     if entry["platform"] == "select":
         return list(entry["options"])
+    if entry["platform"] == "time":   # (the start and the end of the sign-in hours: never the same time)
+        return ["07:00:00", "08:30:00"] if key.endswith("_sign_in_from") else ["20:00:00", "21:15:00"]
     return VALUES[entry["platform"]]
 
 

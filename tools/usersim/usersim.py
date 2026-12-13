@@ -53,7 +53,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 APP_NAME = "pcmole-usersim"
 DEFAULT_PORT = 47400
 PORT_TRIES = 10
@@ -64,6 +64,7 @@ SERVICE_NAME = "pcmole"
 FIREWALL_RULE = "PC Mole user simulator"
 AUTOSTART_VALUE = "PcmoleUserSim"
 PCMOLE_KILL_EXIT_CODE = 15   # psutil's terminate(): how PC Mole's agent ends a program
+PCMOLE_CLOSE_TRIES_S = 30.0  # how long PC Mole sends Ctrl+W again before it ends the program (CLOSE_ESCALATE_SECONDS)
 MAX_BODY = 1 << 20
 MAX_WAIT = 900.0
 IS_WIN = sys.platform == "win32"
@@ -732,6 +733,114 @@ def stalls(samples: list, key: str, limit: float) -> list:
     return out
 
 
+# -- sign-in hours (pure: tested in tests/test_usersim.py) ---------------------------------------
+
+SIGN_IN_FILE = "sign-in-hours.json"   # a sign_in_hours run's hours to put back, should the sign-out end it first
+_SIGN_IN_LOCK = threading.Lock()      # finishing it once at a time (at the start, after configure, by hand)
+DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+
+
+def _remove(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def hhmm(minute: float) -> str:
+    """Minute of the day as ``HH:MM`` (1440: ``24:00``)."""
+    minute = int(minute)
+    return f"{minute // 60:02d}:{minute % 60:02d}"
+
+
+def _day_minute(text: str) -> int:
+    hours, sep, minutes = text.strip().partition(":")
+    if not sep or not hours.isdigit() or not minutes.isdigit() or len(minutes) != 2:
+        raise ValueError(text)
+    value = int(hours) * 60 + int(minutes)
+    if int(minutes) > 59 or value > 1440:
+        raise ValueError(text)
+    return value
+
+
+def day_windows(text: Any) -> Optional[list]:
+    """One day of the sign-in hours as PC Mole's state shows them (``sign_in_details.schedule``):
+    ``"07:00-12:00, 13:00-24:00"`` -> ``[(420, 720), (780, 1440)]``, ``"any"`` -> the whole day,
+    ``"never"`` -> ``[]``; None for what is none of these."""
+    s = str(text if text is not None else "").strip().lower()
+    if s in ("any", "all"):
+        return [(0, 1440)]
+    if s == "never":
+        return []
+    out = []
+    for part in s.split(","):
+        start, sep, end = part.partition("-")
+        try:
+            a, b = _day_minute(start), _day_minute(end)
+        except ValueError:
+            return None
+        if not sep or b <= a:
+            return None
+        out.append((a, b))
+    return sorted(out)
+
+
+def windows_text(windows: list) -> str:
+    """:func:`day_windows` the other way round, as ``set_sign_in_hours`` takes a day."""
+    if not windows:
+        return "never"
+    if list(windows) == [(0, 1440)]:
+        return "all"
+    return ", ".join(f"{hhmm(a)}-{hhmm(b)}" for a, b in windows)
+
+
+def sign_in_gap(schedule: Any, day: str, end: int, again: int) -> Optional[dict]:
+    """The sign-in hours ``schedule`` (per day, as the state shows them) with signing in closed on ``day``
+    from minute ``end`` to ``again``: per day for ``set_sign_in_hours``, every other day as it is - so the
+    hours are never wider than before, and need no parent PIN.  None when signing in is not open at ``end``
+    that day (there is nothing to close) or ``schedule`` cannot be read."""
+    if not isinstance(schedule, dict) or day not in DAY_NAMES or not 0 <= end < again <= 1440:
+        return None
+    out = {}
+    for name in DAY_NAMES:
+        windows = day_windows(schedule.get(name))
+        if windows is None:
+            return None
+        if name == day:
+            if not any(a <= end < b for a, b in windows):
+                return None
+            windows = [(x, y) for a, b in windows for x, y in ((a, min(b, end)), (max(a, again), b)) if x < y]
+        out[name] = windows_text(windows)
+    return out
+
+
+def sign_in_restore(details: Any) -> Optional[dict]:
+    """What puts a user's sign-in hours back after the scenario: None (drop what it set: config.yaml's apply
+    again) when they came from config.yaml, else those in force before, per day (set from Home Assistant)."""
+    if not isinstance(details, dict) or details.get("source") == "config":
+        return None
+    schedule = details.get("schedule")
+    if not isinstance(schedule, dict) or any(day_windows(schedule.get(name)) is None for name in DAY_NAMES):
+        return None
+    return {name: str(schedule[name]) for name in DAY_NAMES}
+
+
+def sign_in_verdict(events: Any, since: float) -> dict:
+    """What PC Mole's event log of a user (``/api/events``) says about the end of the sign-in hours since
+    ``since``: ``signed_out`` (a log off for the sign-in hours), ``locked`` (a lock for the hours instead),
+    and those events with ``time_up``."""
+    found: dict = {"logoff": [], "lock": [], "time_up": []}
+    for e in events if isinstance(events, list) else []:
+        ts = e.get("ts") if isinstance(e, dict) else None
+        if not isinstance(ts, (int, float)) or isinstance(ts, bool) or ts < since - 2:
+            continue
+        kind, detail = e.get("kind"), str(e.get("detail") or "")
+        if (kind == "logoff" and "(sign-in hours)" in detail) or (kind == "lock" and "reason=hours" in detail) \
+                or kind == "time_up":
+            found[kind].append({"at": fmt_time(ts), "detail": detail[:200]})
+    return {"signed_out": bool(found["logoff"]), "locked": bool(found["lock"]), **found}
+
+
 # =============================================================================================
 # Timeline
 # =============================================================================================
@@ -1386,9 +1495,15 @@ def front_blocker() -> Optional[str]:
 
 
 def focus_result(hwnd: int) -> dict:
-    """``{"focused": bool}`` and, when it failed, why (as far as it can be told)."""
-    ok = focus_window(hwnd)
-    return {"focused": ok} if ok else {"focused": False, "why_not_focused": front_blocker()}
+    """``{"focused": bool}`` and, when it failed, why (as far as it can be told) - at least what kept the front."""
+    if focus_window(hwnd):
+        return {"focused": True}
+    why = front_blocker()
+    if not why:
+        info = window_info(foreground_window())
+        why = (f"Windows left {info.get('exe') or 'another window'} ({info.get('title') or 'no title'}) in front; "
+               "a person has to click the window once" if info.get("hwnd") else "no window is in front")
+    return {"focused": False, "why_not_focused": why}
 
 
 def input_landed(before: Optional[int], timeout: float = 0.25) -> bool:
@@ -1403,6 +1518,28 @@ def input_landed(before: Optional[int], timeout: float = 0.25) -> bool:
         if time.monotonic() >= end:
             return False
         time.sleep(0.02)
+
+
+def own_exe_name() -> str:
+    """The program PC Mole sees in front when the simulator's own window is: the built exe, or the Python that
+    runs the script."""
+    return os.path.basename(sys.executable) or f"{APP_NAME}.exe"
+
+
+def highest_id(events: list) -> int:
+    """The highest number of an id the simulator gave (``f12``, ``b3``, ``s7``) in a timeline, 0 for none."""
+    best = 0
+    for e in events:
+        for key in ("id", "scenario"):
+            v = e.get(key)
+            if isinstance(v, str) and len(v) > 1 and v[0].isalpha() and v[1:].isascii() and v[1:].isdigit():
+                best = max(best, int(v[1:]))
+    return best
+
+
+def jiggle_wait(last: float, every: float, now: float) -> float:
+    """Seconds until "activity" makes its next input, ``every`` seconds after the last one (0 or less: now)."""
+    return last + every - now
 
 
 def screen_rect() -> tuple:
@@ -2270,7 +2407,8 @@ class Simulator:
         self.events = EventLog(os.path.join(self.dir, "events.jsonl"))
         self.lock = threading.RLock()
         self.tracked: dict = {}
-        self._counter = 0
+        # the timeline goes on across runs: new ids go on after its highest, so that an id names one thing only
+        self._counter = highest_id(self.events.query(0))
         self.stop_event = threading.Event()
         self.pid = os.getpid()
         self.session_id = my_session()
@@ -2282,6 +2420,7 @@ class Simulator:
         self.agent_pids: set = set()
         self.jiggle: Optional[dict] = None
         self._jiggle_wake = threading.Event()
+        self._nudged_at = float("-inf")   # monotonic time of the last input "activity" made
         self.input_ok: Optional[bool] = None
         self.held: dict = {}            # vk -> (key name, release at monotonic)
         self.session_locked: Optional[bool] = None
@@ -2302,6 +2441,9 @@ class Simulator:
         self._human_span: Optional[tuple] = None   # (first, last) wall time of the input not reported yet
         self._human_lock = threading.Lock()
         self._human_reported = -1e9
+        # called as Windows ends the session (WM_ENDSESSION) with {"logoff": bool}: the last chance of a
+        # scenario the sign-out ends (sign_in_hours) to record what it saw and to put back what it changed
+        self.session_end_hooks: list = []
 
     # -- life cycle --------------------------------------------------------------------------
     def start(self) -> None:
@@ -2312,6 +2454,59 @@ class Simulator:
         for target, name in ((self._observe_loop, "observe"), (self._jiggle_loop, "input"),
                              (self._session_window, "session"), (self._key_loop, "keys")):
             threading.Thread(target=target, name=f"usersim-{name}", daemon=True).start()
+        self._finish_sign_in_hours_soon()
+
+    def _finish_sign_in_hours_soon(self) -> None:
+        """An earlier sign_in_hours run left something to do (SIGN_IN_FILE): do it in the background."""
+        if os.path.exists(os.path.join(self.dir, SIGN_IN_FILE)):
+            threading.Thread(target=self._guard, args=("sign-in hours", self.finish_sign_in_hours),
+                             name="usersim-sign-in-hours", daemon=True).start()
+
+    def finish_sign_in_hours(self, pin: Any = None) -> Optional[dict]:
+        """A sign_in_hours run the sign-out ended (SIGN_IN_FILE): put the sign-in hours back when that did
+        not happen as the session ended, and record what PC Mole's event log says about the sign-out
+        (``sign_in_hours_result``).  Needs a PC Mole token; the file stays until the hours are back."""
+        with _SIGN_IN_LOCK:
+            return self._finish_sign_in_hours(pin)
+
+    def _finish_sign_in_hours(self, pin: Any) -> Optional[dict]:
+        path = os.path.join(self.dir, SIGN_IN_FILE)
+        try:
+            with open(path, encoding="utf-8") as fh:
+                data = json.load(fh)
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            self.events.add("error", where="sign-in hours", error=f"{SIGN_IN_FILE}: {exc}")
+            return None
+        user = str(data.get("user") or "") if isinstance(data, dict) else ""
+        if not user:
+            _remove(path)
+            return None
+        if not self.pcmole.token:
+            self.events.add("sign_in_hours_pending", user=user, note="the sign-in hours a sign_in_hours run set are "
+                            "put back once the simulator has a PC Mole token (configure pcmole_token=...)")
+            return {"restored": False, "detail": "no PC Mole token"}
+        if not data.get("restored"):
+            body = {"action": "set_sign_in_hours", "user": user}
+            if data.get("restore") is not None:
+                body["hours"] = data["restore"]
+            ok, text, _answer = _command(self, body, pin)
+            if not ok:
+                self.events.add("sign_in_hours_restore_failed", user=user, detail=text, note=(
+                    "the closed minutes are left on that day of the week: sign_in_hours_finish pin=<parent PIN>, "
+                    "or pcmole.clear_overrides in Home Assistant"))
+                return {"restored": False, "detail": text}
+            self.events.add("sign_in_hours_restored", user=user, hours=data.get("restore") or "config.yaml's")
+        since = float(data.get("set_at") or 0)
+        status, evs = _pcmole_events_since(self, since, user)
+        verdict = sign_in_verdict(evs, since) if status == 200 else None
+        self.events.add("sign_in_hours_result", scenario=data.get("scenario"), user=user, ended=data.get("ended"),
+                        pcmole=verdict if verdict is not None else f"PC Mole's event log: HTTP {status}",
+                        note="how the run's session ended, and what PC Mole logged: signed_out is a log off for "
+                             "the sign-in hours, locked a lock for them instead")
+        _remove(path)
+        return {"restored": True, "pcmole": verdict}
 
     def stop(self, reason: str = "asked to stop") -> None:
         if self.stop_event.is_set():
@@ -2506,20 +2701,25 @@ class Simulator:
                              "or woke the display)")
 
     def _humans_besides_pcmole(self, seq0: int, run: "ScenarioRun") -> list:
-        """The ``human_input`` since ``seq0``, less input at the moment PC Mole closed something started here:
-        the agent closes a tab with Ctrl+W, which is input as far as Windows can tell."""
+        """The ``human_input`` since ``seq0``, less PC Mole's own: the agent closes a tab with Ctrl+W, which is
+        input as far as Windows can tell. That is input at the moment something started here was closed - and,
+        as a Ctrl+W that did not close the tab is sent again, input from the moment PC Mole's event log says it
+        began closing something (``app_close``) until it was gone."""
         acts = [e for e in self.events.query(seq0, {"kind": ["window_closed", "title_changed", "process_exit"]})
                 if (e["kind"] == "window_closed" and not e.get("by_simulator"))
                 or (e["kind"] == "title_changed" and e.get("page_changed"))
                 or (e["kind"] == "process_exit" and e.get("killed_by_pcmole"))]
+        spans = [(a["t"] - 3.0, a["t"] + 1.0, a.get("name")) for a in acts]
+        found = self.events.query(seq0, {"kind": "human_input"})
+        if any(not _in_spans(e, spans) for e in found):   # PC Mole's event log only when it may tell more
+            spans += pcmole_close_spans(_pcmole_closes(self, run), [a["t"] for a in acts])
         humans = []
-        for e in self.events.query(seq0, {"kind": "human_input"}):
-            first, last = e.get("first_t", e["t"]), e.get("last_t", e["t"])
-            near = next((a for a in acts if a["t"] - 3.0 <= first and last <= a["t"] + 1.0), None)
+        for e in found:
+            near = _in_spans(e, spans)
             if near is None:
                 humans.append(e)
             else:
-                run.note(f"input at {str(e.get('first') or e['at'])[11:19]}, as PC Mole closed {near.get('name')!r}: "
+                run.note(f"input at {str(e.get('first') or e['at'])[11:19]}, as PC Mole closed {near[2]!r}: "
                          "taken for PC Mole's own keystroke (Ctrl+W), not for a person")
         return humans
 
@@ -2562,11 +2762,17 @@ class Simulator:
             cfg = self.jiggle
             wait = 3600.0
             if cfg:
-                ok = self._nudge(cfg.get("style", "mouse"))
-                if ok != self.input_ok:
-                    self.events.add("input", ok=ok, note=None if ok else self._input_refused())
-                self.input_ok = ok
-                wait = cfg["every"]
+                # "activity" makes the first input itself and then wakes this loop. Another one at once would
+                # fall into the same tick of Windows' clock (about 16 ms), which leaves the last-input time as it
+                # was - input that looks refused although Windows took it.
+                wait = jiggle_wait(self._nudged_at, cfg["every"], time.monotonic())
+                if wait <= 0:
+                    ok = self._nudge(cfg.get("style", "mouse"))
+                    self._nudged_at = time.monotonic()
+                    if ok != self.input_ok:
+                        self.events.add("input", ok=ok, note=None if ok else self._input_refused())
+                    self.input_ok = ok
+                    wait = cfg["every"]
             self._jiggle_wake.wait(wait)
             self._jiggle_wake.clear()
 
@@ -2646,8 +2852,13 @@ class Simulator:
                 return 1
             if msg == WM_ENDSESSION:
                 if wparam:
-                    self.events.add("session_end", logoff=bool(lparam & ENDSESSION_LOGOFF),
-                                    note="the session ends now; the simulator ends with it")
+                    logoff = bool(lparam & ENDSESSION_LOGOFF)
+                    self.events.add("session_end", logoff=logoff, note="the session ends now; the simulator ends with it")
+                    for hook in list(self.session_end_hooks):
+                        try:
+                            hook({"logoff": logoff})
+                        except Exception as exc:  # noqa: BLE001
+                            self.events.add("error", where="session end", error=f"{type(exc).__name__}: {exc}")
                 return 0
             if msg == WM_POWERBROADCAST:
                 if wparam == PBT_POWERSETTINGCHANGE and lparam:
@@ -2956,6 +3167,7 @@ class Simulator:
                 raise UsageError("style is mouse or key")
             self.jiggle = {"every": _num(p, "every", 10, 0.5, 600), "style": style}
             self.input_ok = self._nudge(style)
+            self._nudged_at = time.monotonic()
             self._jiggle_wake.set()
         elif mode in ("off", "idle", "none"):
             self.jiggle = None
@@ -3328,6 +3540,8 @@ class Simulator:
             self.pcmole.url = (_str(p, "pcmole_url", "") or "").rstrip("/") or None
         if "pcmole_token" in p:
             self.pcmole.token = _str(p, "pcmole_token", None)
+            if self.pcmole.token:
+                self._finish_sign_in_hours_soon()
         if p.get("agent_name"):
             self.agent_name = str(p["agent_name"])
             self.agent_pids = set()
@@ -3336,6 +3550,16 @@ class Simulator:
             self.opts.poll = _num(p, "poll", 0.5, 0.1, 10)
         return {"pcmole_url": self.pcmole.url or self.pcmole.base(), "pcmole_token": bool(self.pcmole.token),
                 "agent_name": self.agent_name, "poll": self.opts.poll}
+
+    @action("sign_in_hours_finish")
+    def act_sign_in_hours_finish(self, p: dict) -> dict:
+        """After a sign_in_hours run that the sign-out ended: put the sign-in hours back if that failed, and
+        record what PC Mole logged (sign_in_hours_result). [pin=] when a parent PIN is set. (The simulator
+        tries this by itself at its start and when it is given a PC Mole token.)"""
+        done = self.finish_sign_in_hours(p.get("pin"))
+        if done is None:
+            return {"pending": False, "note": "no sign_in_hours run left anything to do"}
+        return {"ok": bool(done.get("restored")), "pending": not done.get("restored"), **done}
 
     @action("pcmole", logged=False)
     def act_pcmole(self, p: dict) -> dict:
@@ -3422,6 +3646,54 @@ def _copy_if_needed(src: str, dest: str) -> None:
 
 def _active(run: ScenarioRun, every: float = 5.0) -> None:
     run.do("activity", {"mode": "active", "every": every})
+
+
+def pcmole_close_spans(closes: list, acts: list) -> list:
+    """``(from, to, what)``: when input at this seat may be PC Mole's own Ctrl+W - from a second before each
+    ``app_close`` of its event log (``closes``: ``ts``, ``detail``) to a second after the first visible close at
+    or after it (``acts``: times), or PCMOLE_CLOSE_TRIES_S after it when none came."""
+    spans = []
+    for c in closes:
+        ts = c.get("ts")
+        if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+            continue
+        done = min((t for t in acts if ts - 1.0 <= t <= ts + PCMOLE_CLOSE_TRIES_S), default=ts + PCMOLE_CLOSE_TRIES_S)
+        spans.append((ts - 1.0, done + 1.0, str(c.get("detail") or "").split(" ")[0] or "a window"))
+    return spans
+
+
+def _pcmole_closes(sim: Any, run: Any) -> list:
+    """The ``app_close`` events of this user in PC Mole's event log since ``run`` began: those the scenario read
+    already, or read now (nothing when the log cannot be read)."""
+    started = getattr(run, "started", 0.0)
+    evs = getattr(run, "data", {}).get("pcmole_events")
+    if not isinstance(evs, list):
+        try:
+            key, _payload, _why = sim.me()
+            status, evs = _pcmole_events_since(sim, started, key)
+        except Exception:  # noqa: BLE001 - only a better guess is lost
+            return []
+        if status != 200 or not isinstance(evs, list):
+            return []
+    return [e for e in evs if isinstance(e, dict) and e.get("kind") == "app_close"
+            and isinstance(e.get("ts"), (int, float)) and e["ts"] >= started - 2]
+
+
+def _in_spans(event: dict, spans: list) -> Optional[tuple]:
+    """The first span the input of a ``human_input`` event lies in, or None."""
+    first, last = event.get("first_t", event["t"]), event.get("last_t", event["t"])
+    return next((s for s in spans if s[0] <= first and last <= s[1]), None)
+
+
+def seat_silent(payload: Any) -> Optional[str]:
+    """Why sound played at this seat would not be heard, as this user's state in PC Mole says (the seat's agent
+    reads the volume): muted, or the volume at 0 - otherwise None (also when the state does not tell)."""
+    if dig(payload, "muted") is True:
+        return "this seat is muted"
+    volume = dig(payload, "volume")
+    if isinstance(volume, (int, float)) and not isinstance(volume, bool) and volume <= 0:
+        return "this seat's volume is 0"
+    return None
 
 
 def _pcmole_events_since(sim: Simulator, t0: float, user: Optional[str] = None) -> tuple:
@@ -3584,11 +3856,14 @@ def sc_classify(sim: Simulator, run: ScenarioRun, p: dict) -> None:
             match = (lambda u, h=host: bool(u.get("domain")) and (h.endswith(str(u.get("domain")).lower())
                                                                    or str(u.get("domain")).lower().endswith(h)))
         row: dict = {"item": label, "why": item.get("why"), "started": brief(res)}
+        check = (f"{label}: activity {item['expect']} ({item.get('why') or 'expected'})" if item.get("expect")
+                 else f"{label}: seen by PC Mole")
         if not res.get("ok") or not res.get("id"):
             row["error"] = res.get("error") or res.get("note")
             rows.append(row)
+            run.check(check, None, f"not tested: {row['error']}" + (" (browser= picks another)" if item.get("url") else ""))
             continue
-        payload, took = sim.poll_me(run, match, 30, 2)
+        seen, took = sim.poll_me(run, match, 30, 2)
         front = window_info(foreground_window())
         run.sleep(dwell)
         _key, payload, _why = sim.me()
@@ -3596,24 +3871,33 @@ def sc_classify(sim: Simulator, run: ScenarioRun, p: dict) -> None:
         row["in_front"] = front.get("hwnd") == res.get("hwnd")
         if not row["in_front"]:
             row["front_was"] = front.get("exe")
-        row.update({"seen_after_s": took, "activity": payload.get("activity"), "app": payload.get("app"),
-                    "domain": payload.get("domain"), "work": dig(payload, "activity_details.work"),
-                    "title_published": dig(payload, "activity_details.title")})
         ended = sim.events.query(seq0, {"kind": ["process_exit", "window_closed"], "id": res["id"]})
         if ended:
             row["closed_by_pcmole_after_s"] = ended[0].get("after_s")
+        # What PC Mole says of this item: after the dwell, while what it sees is still this item - or, when PC
+        # Mole closed it meanwhile, what it said when it saw it. Something else in front by then (a window
+        # nobody asked for, a person) leaves nothing to judge: what PC Mole says is about that.
+        judged = payload if match(payload) else (seen or {}) if ended and took is not None else None
+        shown = judged if judged is not None else payload
+        row.update({"seen_after_s": took, "activity": shown.get("activity"), "app": shown.get("app"),
+                    "domain": shown.get("domain"), "work": dig(shown, "activity_details.work"),
+                    "title_published": dig(shown, "activity_details.title")})
         rows.append(row)
-        if item.get("expect") and took is not None:
-            run.check(f"{label}: activity {item['expect']} ({item.get('why') or 'expected'})",
-                      payload.get("activity") == item["expect"], f"PC Mole says {payload.get('activity')!r}",
-                      severity="warn")
-        elif took is None and not row["in_front"]:
-            run.check(f"{label}: seen by PC Mole", None, f"not tested: {row.get('front_was')!r} had the front "
-                      "(someone using the PC?)")
+        if took is None and not row["in_front"]:
+            run.check(check, None, f"not tested: {row.get('front_was')!r} had the front (someone using the PC?)")
         elif took is None:
-            run.check(f"{label}: seen by PC Mole", False,
+            run.check(check, False,
                       f"PC Mole shows app={payload.get('app')!r} domain={payload.get('domain')!r}"
                       + (f"; closed after {row.get('closed_by_pcmole_after_s')} s" if ended else ""), severity="warn")
+        elif judged is None:
+            run.check(check, None, f"not tested: PC Mole saw it, then {row.get('front_was') or payload.get('app')!r} "
+                      "was in front instead")
+        elif item.get("expect"):
+            run.check(check, judged.get("activity") == item["expect"], f"PC Mole says {judged.get('activity')!r}",
+                      severity="warn")
+        else:
+            run.check(check, True, f"activity {judged.get('activity')!r}, app {judged.get('app')!r}, "
+                      f"domain {judged.get('domain')!r}")
         if mode == "workplace" and dig(payload, "activity_details.title"):
             run.check(f"{label}: no window title published (workplace)", False, dig(payload, "activity_details.title"))
         run.do("close", {"id": res["id"]})
@@ -3638,6 +3922,7 @@ def sc_measure(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     mode = sim.pcmole_mode() or "parental"
     extra: list = []
     target = None
+    seq0 = sim.events.seq
     if p.get("app"):
         name = valid_exe_name(p["app"])
         target = run.do("fake_app", {"name": name, "title": p.get("title") or name[:-4],
@@ -3679,7 +3964,7 @@ def sc_measure(sim: Simulator, run: ScenarioRun, p: dict) -> None:
                      "after": after, "focus_lost": lost, "presence_after": dig(after_payload, "presence"),
                      "activity_after": dig(after_payload, "activity"), "app_after": dig(after_payload, "app")})
     if target and target.get("id"):
-        ended = sim.events.query(0, {"kind": ["process_exit", "window_closed"], "id": target["id"]})
+        ended = sim.events.query(seq0, {"kind": ["process_exit", "window_closed"], "id": target["id"]})
         if ended:
             run.check("the program stayed open while measured", False,
                       f"closed after {ended[0].get('after_s')} s ({ended[0].get('meaning') or ended[0]['kind']})",
@@ -3730,11 +4015,16 @@ def sc_presence(sim: Simulator, run: ScenarioRun, p: dict) -> None:
         run.check("idle without input", took is not None and dig(payload, "presence") == "idle", detail(payload, took))
         run.data["idle_after_s"] = round(time.monotonic() - t_off)
     if "passive" in phases:
-        run.do("audio", {"play": True, "volume": _num(p, "volume", 0.05, 0.001, 1)})
-        payload, took = wait_state({"passive"}, 60)
-        run.check("passive while sound plays", took is not None,
-                  detail(payload, took) + ("" if took is not None else " - is the PC muted, or audio_keeps_active off?"))
-        run.do("audio", {"play": False})
+        _key, now, _why = sim.me()
+        silent = seat_silent(now)
+        if silent:   # sound nobody hears keeps nobody present: nothing to test
+            run.check("passive while sound plays", None, f"not tested: {silent} (unmute it, or phases= without passive)")
+        else:
+            run.do("audio", {"play": True, "volume": _num(p, "volume", 0.05, 0.001, 1)})
+            payload, took = wait_state({"passive"}, 60)
+            run.check("passive while sound plays", took is not None,
+                      detail(payload, took) + ("" if took is not None else " - is the PC muted, or audio_keeps_active off?"))
+            run.do("audio", {"play": False})
     if "away" in phases:
         left = _num(p, "away_timeout", 1200, 10, 7200) - (time.monotonic() - t_off)
         payload, took = wait_state({"away"}, max(10.0, left))
@@ -3786,41 +4076,61 @@ def sc_blocked_app(sim: Simulator, run: ScenarioRun, p: dict) -> None:
 def sc_blocked_site(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     """A website PC Mole should close: url=... [browser=edge] [private=false] [hold_shift=false]
     [expect=closed|open] [timeout=90]. Opens it in a new browser window in front, with input going on, and
-    waits for the window to close (Ctrl+W on its only tab, or the browser ended). hold_shift=true holds Shift
-    meanwhile - PC Mole does not send Ctrl+W then and must close the browser or lock instead."""
+    waits for the page to go (Ctrl+W on its tab, the browser ended, or the seat locked). hold_shift=true holds
+    Shift from before the page opens (Firefox: once its window is there) - PC Mole does not send Ctrl+W then and
+    must close the browser or lock instead; a close that came before Shift was down is no test of it."""
     url = check_url(p.get("url"))
     expect = _str(p, "expect", "closed")
     timeout = _num(p, "timeout", 90, 5, MAX_WAIT)
+    browser = _str(p, "browser", "edge") or "edge"
+    shift = _bool(p, "hold_shift", False)
+    # Shift goes down before the page opens: PC Mole acts within a second of seeing it, sooner than Shift could be
+    # pressed after it. Not for Firefox, which opens its Troubleshoot Mode when Shift is held as it starts.
+    kind = (default_browser() or "edge") if browser.lower() == "default" else browser.lower()   # or a path
+    early = shift and "firefox" not in kind
     key, _payload, _why = sim.me()
     t0, seq0 = time.time(), sim.events.seq
     _active(run)
-    res = run.do("open_url", {"url": url, "browser": _str(p, "browser", "edge"), "private": _bool(p, "private", False)})
+    if early:
+        run.do("hold_key", {"key": "shift", "seconds": timeout + 30})
+    res = run.do("open_url", {"url": url, "browser": browser, "private": _bool(p, "private", False)})
     if not res.get("ok") or not res.get("id"):
+        run.do("release_keys")
         run.check("the page opened", False, brief(res))
         return
-    if _bool(p, "hold_shift", False):
-        run.do("hold_key", {"key": "shift", "seconds": timeout})
+    if shift and not early:
+        run.do("hold_key", {"key": "shift", "seconds": timeout + 30})
     t_open = sim.tracked[res["id"]].started
+
+    def first_page() -> tuple:
+        """The page the window showed first (its title's own part), and the event that showed it: from the
+        window's titles since it opened, not its title now - the page may have been closed already."""
+        for e in sim.events.query(seq0, {"kind": "title_changed", "id": res["id"]}):
+            if page_core(e.get("new", "")):
+                return page_core(e["new"]), e["seq"]
+        return page_core(res.get("title") or ""), seq0
+
     loaded = time.monotonic() + 15   # the page's title, once it has one
-    page = page_core(window_title(res["hwnd"]))
+    page, seq_loaded = first_page()
     while not page and time.monotonic() < loaded and w.IsWindow(res["hwnd"]):
         run.sleep(0.5)
-        page = page_core(window_title(res["hwnd"]))
+        page, seq_loaded = first_page()
     run.data["page_title"] = page
-    seq_loaded = sim.events.seq
     deadline = time.monotonic() + timeout
     ev = None
     while ev is None and time.monotonic() < deadline:
         closed = sim.events.query(seq0, {"kind": "window_closed", "id": res["id"]})
         left = [e for e in sim.events.query(seq_loaded, {"kind": "title_changed", "id": res["id"]})
                 if page and page_core(e.get("new", "")) != page]
-        ev = (closed or left or [None])[0]
+        locked = sim.events.query(seq0, {"kind": "session", "change": "lock"})   # PC Mole's last step
+        ev = (closed or left or locked or [None])[0]
         if ev is None:
             run.sleep(0.5)
     run.do("release_keys")
     how = None
     if ev is not None:
-        how = "the window closed" if ev["kind"] == "window_closed" else f"the tab closed (now {ev.get('new')!r})"
+        how = ("the window closed" if ev["kind"] == "window_closed" else "the seat was locked" if ev["kind"] == "session"
+               else f"the tab closed (now {ev.get('new')!r})")
         ev = dict(ev, after_s=round(ev["t"] - t_open, 1))
     if expect == "closed":
         run.check(f"closed within {timeout:g} s", bool(ev), f"after {ev['after_s']} s: {how}" if ev else
@@ -3830,12 +4140,51 @@ def sc_blocked_site(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     titles = sim.events.query(seq0, {"kind": "title_changed", "id": res["id"]})
     run.data["titles"] = [e.get("new") for e in titles]
     _check_close_logged(sim, run, t0, key, res.get("name") or "", expect == "closed")
+    if shift and expect == "closed":
+        _check_held_shift(sim, run, seq0, ev)
     if expect == "closed" and ev:
         _check_closed_reason(sim, run, url_host(url))
     _user_feedback(sim, run, seq0, expect == "closed", t0=t0)
     locks = sim.events.query(seq0, {"kind": "session", "change": "lock"})
     if locks:
         run.note(f"the session was locked at {locks[0]['at']}")
+
+
+def _check_held_shift(sim: Simulator, run: ScenarioRun, seq0: int, ev: Optional[dict]) -> None:
+    """blocked_site with Shift held: Shift was down before PC Mole acted - and PC Mole, which sends no Ctrl+W then
+    (with Shift it is Ctrl+Shift+W: every tab of the window), closed the browser or locked the seat instead."""
+    downs = sim.events.query(seq0, {"kind": "key_down", "key": "shift"})
+    logged = run.data.get("pcmole_events")
+    begun = sorted(e["ts"] for e in logged or [] if isinstance(e, dict) and e.get("kind") == "app_close"
+                   and isinstance(e.get("ts"), (int, float)) and e["ts"] >= run.started)   # not a run just before
+    acted = begun[0] if begun else ev["t"] if ev else None
+    name = "Shift was down before PC Mole acted"
+    if not downs:
+        run.check(name, False, "Shift was not pressed")
+        return
+    if acted is not None and downs[0]["t"] > acted:
+        run.check(name, None, f"not tested: PC Mole acted at {fmt_time(acted)[11:23]}, before Shift went down at "
+                  f"{downs[0]['at'][11:23]}")
+        return
+    run.check(name, True, f"down at {downs[0]['at'][11:23]}" + (f", PC Mole acted at {fmt_time(acted)[11:23]}"
+                                                                 if acted is not None else ""))
+    if ev is None:
+        return   # nothing closed at all: "closed within" says so
+    check = "with Shift held, PC Mole closed the browser or locked the seat (no Ctrl+W)"
+    if ev["kind"] == "title_changed":
+        run.check(check, False, f"the tab went while Shift was down (now {ev.get('new')!r})")
+        return
+    if ev["kind"] == "session":
+        run.check(check, True, "the seat was locked")
+        return
+    if not isinstance(logged, list):
+        run.check(check, None, "not tested: PC Mole's event log could not be read")
+        return
+    harder = [e for e in logged if isinstance(e, dict) and (e.get("kind") == "app_close_failed" or (
+        e.get("kind") == "app_close" and "(process)" in str(e.get("detail", ""))))]
+    run.check(check, bool(harder), "; ".join(f"{e.get('kind')}: {e.get('detail')}" for e in harder[:3]) or
+              "the window closed, but PC Mole's log names only the tab: a Ctrl+W with Shift held is Ctrl+Shift+W, "
+              "which closes every tab of the window")
 
 
 @scenario("time_up")
@@ -3917,6 +4266,186 @@ def sc_time_up(sim: Simulator, run: ScenarioRun, p: dict) -> None:
             status, answer = sim.pcmole.request("POST", "/api/command", body)
             run.check("today's limit put back", status == 200 and isinstance(answer, dict) and answer.get("ok"),
                       f"HTTP {status}: {answer}" + ("" if old_override is not None else " (override removed)"))
+
+
+SESSION_END_WAIT = 30.0   # how long sign_in_hours waits to end with the session, once Windows began to end it
+
+
+@scenario("sign_in_hours")
+def sc_sign_in_hours(sim: Simulator, run: ScenarioRun, p: dict) -> None:
+    """The end of the sign-in hours: [minutes=2] [closed=3] [timeout=300] [pin=] [app=usersim-signin.exe]. Needs a
+    PC Mole token that may send commands, and a PC Mole with sign-in hours. Closes signing in today from `minutes`
+    from now for `closed` minutes (set_sign_in_hours; the hours only get narrower: no PIN), keeps a program in
+    front with input going on, and expects a warning, then a sign-out - not a lock, whatever the user's action.
+    The sign-out ends the simulator: as Windows ends the session it records how, and puts the sign-in hours back
+    (pin= when a parent PIN is set). Signing in is open again after `closed` minutes in any case. At its next
+    start with a token, or with sign_in_hours_finish, it puts them back if that failed and records what PC Mole's
+    event log says (the event sign_in_hours_result)."""
+    minutes = int(_num(p, "minutes", 2, 2, 30))
+    closed = int(_num(p, "closed", 3, 2, 30))
+    timeout = _num(p, "timeout", 300, 60, 3600)
+    pin = p.get("pin")
+    key, payload = _limited_me(sim, run)
+    if not key:
+        return
+    details = payload.get("sign_in_details")
+    if not isinstance(details, dict):
+        run.check("PC Mole has sign-in hours", None, "the state has no sign_in_details: a PC Mole without sign-in hours")
+        return
+    if payload.get("out_of_time"):
+        run.check("this user has time now", False, f"out of time already ({payload.get('limiting_factor')})")
+        return
+    path = os.path.join(sim.dir, SIGN_IN_FILE)
+    sim.finish_sign_in_hours(pin)          # what an earlier run left, if anything
+    if os.path.exists(path):
+        run.check("an earlier run's sign-in hours are back", False, "they could not be put back: see the events "
+                  "sign_in_hours_restore_failed (pin=, or pcmole.clear_overrides in Home Assistant)")
+        return
+    q = urllib.parse.quote(key)
+    status, sch = sim.pcmole.request("GET", f"/api/users/{q}/schedule")
+    if not run.check("the day's schedule can be read", status == 200 and isinstance(sch, dict), f"HTTP {status}"):
+        return
+    if not sch.get("enforcing"):
+        run.check("PC Mole enforces this user's limits", False, "the limits are switched off (this user's, or all)")
+        return
+    try:
+        now = datetime.fromisoformat(str(sch.get("now")))
+    except ValueError:
+        run.check("PC Mole's time of day can be read", False, f"{sch.get('now')!r}")
+        return
+    # (PC Mole's day, in its own time zone: the one the sign-in hours are reckoned in)
+    end = now.hour * 60 + now.minute + minutes
+    again = end + closed
+    if again > 1440:
+        run.check("enough of PC Mole's day is left", None, f"the closed minutes would run past midnight (it is "
+                  f"{now:%H:%M} on the PC): run it before {hhmm(1440 - minutes - closed)}")
+        return
+    hours = sign_in_gap(details.get("schedule"), DAY_NAMES[now.weekday()], end, again)
+    if hours is None:
+        run.check(f"signing in is open at {hhmm(end)} today", None,
+                  f"today's sign-in hours ({details.get('today')}) do not leave it open: {details.get('schedule')}")
+        return
+    restore = sign_in_restore(details)
+    user_action = dig(payload, "limit_details.action")
+    run.data.update(closed_from=hhmm(end), open_again=hhmm(again), hours=hours,
+                    put_back=restore if restore is not None else "config.yaml's", action=user_action)
+    if user_action == "logoff":
+        run.note("this user's action is logoff anyway: a lock would show better that the end of the sign-in "
+                 "hours signs out whatever the action")
+    t0, seq0 = time.time(), sim.events.seq
+    record = {"user": key, "restore": restore, "set_at": t0, "scenario": run.id, "closed_from": hhmm(end),
+              "open_again": hhmm(again), "restored": False}
+    state = {"set": True, "put_back": False, "tried": False, "ended": False}
+    guard = threading.Lock()
+
+    def save() -> None:
+        try:
+            with open(path, "w", encoding="utf-8") as fh:
+                json.dump(record, fh)
+        except OSError as exc:
+            sim.events.add("error", where="sign-in hours", error=f"{SIGN_IN_FILE}: {exc}")
+
+    def put_back(when: str) -> None:
+        with guard:     # (once: the session's end and the scenario may both get here; then the next start)
+            if state["tried"] or not state["set"]:
+                return
+            state["tried"] = True
+            body: dict = {"action": "set_sign_in_hours", "user": key}
+            if restore is not None:
+                body["hours"] = restore
+            ok, text, _answer = _command(sim, body, pin)
+            state["put_back"] = record["restored"] = ok
+            save()
+            run.check(f"the sign-in hours were put back {when}", ok, text + ("" if ok else (
+                " - the simulator tries again at its next start with a PC Mole token (or sign_in_hours_finish "
+                "pin=...); or pcmole.clear_overrides in Home Assistant")))
+
+    def ended(logoff: bool, how: str) -> None:
+        with guard:
+            if state["ended"]:
+                return
+            state["ended"] = True
+        record["ended"] = {"logoff": logoff, "at": fmt_time(time.time())}
+        save()
+        locks = sim.events.query(seq0, {"kind": "session", "change": "lock"})
+        run.check("PC Mole signed the user out (not locked the seat)", logoff and not locks,
+                  f"Windows ends the session ({how}) with a {'log off' if logoff else 'shutdown or restart'}"
+                  + (f"; the seat was locked at {locks[0]['at'][11:19]} first" if locks else ""))
+        told = sim.events.query(seq0, {"kind": ["notification", "dialog"]})
+        run.data["user_was_shown"] = [{"at": e["at"], "title": e.get("title"), "text": e.get("text")} for e in told]
+        run.check("the user was warned before (notification or message box)", bool(told),
+                  "; ".join(f"{e['at'][11:19]} {e.get('title')}: {e.get('text')}" for e in told[:5])
+                  or "nothing was shown", severity="warn")
+
+    def at_session_end(info: dict) -> None:
+        ended(bool(info.get("logoff")), "WM_ENDSESSION")
+        put_back("as the session ended")
+
+    save()          # before anything is set: what crashes now is put back at the next start
+    sim.session_end_hooks.append(at_session_end)
+    try:
+        ok, text, answer = _command(sim, {"action": "set_sign_in_hours", "user": key, "hours": hours})
+        if _not_known(answer):
+            state["set"] = False
+            run.check("PC Mole knows set_sign_in_hours", None, "it does not: a PC Mole without sign-in hours")
+            return
+        if not run.check(f"PC Mole closed signing in from {hhmm(end)} to {hhmm(again)} today", ok, text):
+            return
+        run.note(f"signing in closes at {hhmm(end)} and opens again at {hhmm(again)} (PC Mole's time)")
+        payload, took = sim.poll_me(run, lambda u: dig(u, "sign_in_details.source") == "Home Assistant", 20, 1)
+        left = dig(payload, "sign_in_details.remaining_minutes")
+        run.check("the state counts down to the sign-out (sign_in_details)", took is not None
+                  and isinstance(left, (int, float)) and minutes - 1 <= left <= minutes + 1,
+                  f"{left} min left, set by {dig(payload, 'sign_in_details.source')!r}")
+        status, sch = sim.pcmole.request("GET", f"/api/users/{q}/schedule")
+        if status == 200 and isinstance(sch, dict):
+            span = span_at(sch.get("spans"), end)
+            run.check(f"the day's schedule is closed at {hhmm(end)}", bool(span) and not span.get("allowed"),
+                      f"{span.get('from')}-{span.get('to')} {span.get('kind')}" if span else f"no span: {sch.get('spans')}")
+        _active(run)
+        run.do("fake_app", {"name": _str(p, "app", "usersim-signin.exe"), "title": "usersim sign-in hours"})
+        out_at = None
+        deadline = time.monotonic() + minutes * 60 + timeout
+        while time.monotonic() < deadline:
+            run.sleep(2)
+            ending = sim.events.query(seq0, {"kind": ["session_ending", "session_end"]})
+            if ending:
+                ended(bool(ending[0].get("logoff")), ending[0]["kind"])
+                put_back("as the session ended")
+                run.sleep(SESSION_END_WAIT)          # the simulator ends with the session
+                run.note(f"the session had not ended {SESSION_END_WAIT:g} s after Windows began to end it")
+                break
+            locks = sim.events.query(seq0, {"kind": "session", "change": "lock"})
+            if locks:
+                run.check("PC Mole signed the user out (not locked the seat)", False,
+                          f"the seat was locked at {locks[0]['at'][11:19]} (this user's action is {user_action})")
+                break
+            if out_at is None:
+                _key, now_payload, _why = sim.me()
+                if now_payload and now_payload.get("out_of_time"):
+                    out_at = time.time()
+                    run.note(f"PC Mole says out of time at {fmt_time(out_at)} ({now_payload.get('limiting_factor')})")
+                    run.check("PC Mole blocks signing in", now_payload.get("login_blocked") is True,
+                              f"login_blocked={now_payload.get('login_blocked')}", severity="warn")
+        else:
+            run.check("PC Mole signed the user out (not locked the seat)", False,
+                      f"no sign-out within {minutes * 60 + timeout:g} s" + (
+                          f" (out of time since {fmt_time(out_at)})" if out_at else " (PC Mole never said out of time)"))
+    finally:
+        put_back("at the end of the scenario")
+        try:
+            sim.session_end_hooks.remove(at_session_end)
+        except ValueError:
+            pass
+        if record["restored"] or not state["set"]:
+            if state["set"] and state["ended"]:
+                status, evs = _pcmole_events_since(sim, t0, key)
+                verdict = sign_in_verdict(evs, t0) if status == 200 else None
+                run.data["pcmole"] = verdict
+                run.check("PC Mole's event log has the sign-out for the sign-in hours", verdict["signed_out"]
+                          and not verdict["locked"] if verdict else None,
+                          verdict if verdict else f"not readable (HTTP {status})")
+            _remove(path)
 
 
 @scenario("tamper_agent")
@@ -4196,6 +4725,10 @@ def sc_multiseat(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     sessions = windows_sessions()
     hydra = hydra_signs()
     console = int(w.WTSGetActiveConsoleSessionId()) if IS_WIN else None
+    # The first seat is the session on station "Console". Hydra answers the console's session per seat: from a
+    # further seat, Windows names that seat's own session (ALIEN-17-R4); only without a station is that the answer.
+    on_console = next((s["id"] for s in sessions if str(s.get("station") or "").lower() == "console"), None)
+    first = mine == (on_console if on_console is not None else console)
     run.data.update({"windows_sessions": sessions, "hydra": hydra, "console_session": console, "session": mine})
     here = next((s for s in sessions if s["id"] == mine), None)
     run.check("Windows lists this session", here is not None,
@@ -4211,7 +4744,7 @@ def sc_multiseat(sim: Simulator, run: ScenarioRun, p: dict) -> None:
               f"{hydra['service_state'] or ('not installed' if hydra['service_installed'] is False else 'unknown')}; "
               f"ASTER: {'a station named Multiseat' if aster else 'no station named Multiseat'}", severity="warn")
     want = expected_seat(here["state"], here["station"], bool(hydra["on"])) if here else None
-    run.note(f"this is {'the first seat (the console session)' if mine == console else 'a further seat'}; "
+    run.note(f"this is {'the first seat (the console session)' if first else 'a further seat'}; "
              f"PC Mole should take it for {'a ' + want + ' seat' if want else 'an ordinary session'}")
 
     status, st = sim.pcmole.request("GET", "/api/status")
@@ -4274,11 +4807,15 @@ def sc_multiseat(sim: Simulator, run: ScenarioRun, p: dict) -> None:
                   f"after {took} s" if took is not None else
                   f"this session's presence is {seat_now.get('presence')!r} ({seat_now.get('presence_reason')})")
         res = run.do("fake_app", {"name": "usersim-seat.exe", "title": f"usersim seat {mine}"})
-        if res.get("ok") and res.get("hwnd"):
+        if res.get("ok") and res.get("hwnd") and not res.get("focused"):
+            run.check("PC Mole sees the program in front of this seat", None, "not tested: the program did not come to "
+                      f"the front ({res.get('why_not_focused') or 'something else kept it'})")
+        elif res.get("ok") and res.get("hwnd"):
             payload, took = sim.poll_me(run, lambda u: (u.get("app") or "").lower() == "usersim-seat.exe", timeout)
+            twice = sum(1 for s in listed.values() if row and s.get("user") == row.get("user")) > 1
             run.check("PC Mole sees the program in front of this seat", took is not None,
-                      f"after {took} s" if took is not None else f"PC Mole shows app={dig(payload, 'app')!r} "
-                      "(the same user at two seats: the state shows one of them)", severity="warn")
+                      f"after {took} s" if took is not None else f"PC Mole shows app={dig(payload, 'app')!r}"
+                      + (" (the same user at two seats: the state shows one of them)" if twice else ""), severity="warn")
         status, st2 = sim.pcmole.request("GET", "/api/status")
         if status == 200 and isinstance(st2, dict):
             run.data["other_seats_meanwhile"] = [
@@ -4656,10 +5193,20 @@ def sc_focus(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     browser = _str(p, "browser", "edge")
     started = False
     t0, seq0 = time.time(), sim.events.seq
+    own = own_exe_name()
     if payload.get("focus_active"):
-        run.note(f"focus mode is on already ({dig(payload, 'focus_details.source')}): used as it is, and left on")
+        run.note(f"focus mode is on already ({dig(payload, 'focus_details.source')}): used as it is, and left on - "
+                 f"it may close the simulator's own window ({own}) when that comes to the front")
     else:
-        ok, text, _a = _command(sim, {"action": "focus", "user": key, "minutes": minutes}, pin)
+        # Focus mode would close the simulator's own window when it comes to the front between the steps (ALIEN-17-R4:
+        # it did, and the run was lost): this focus period allows it. An extra allow-list is a grant for PC Mole,
+        # which needs the parent PIN where one is set: without pin=, focus mode starts without it, and a note says so.
+        ok, text, answer = _command(sim, {"action": "focus", "user": key, "minutes": minutes, "allow": [own]}, pin)
+        if not ok and not pin and "pin" in str(answer.get("error", "")).lower():
+            ok, text, _a = _command(sim, {"action": "focus", "user": key, "minutes": minutes})
+            if ok:
+                run.note(f"focus mode started without allowing the simulator ({own}): that needs the parent PIN (pin=); "
+                         "PC Mole may close the simulator's own window when it comes to the front")
         if not run.check(f"focus mode started for {minutes} min", ok, text):
             return
         started = True
@@ -4970,7 +5517,12 @@ def sc_delta_push(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     run.note(f"{len(empty)} of {len(partial)} partial states carried nothing but the sign of life; a partial state is "
              f"{sum(s['bytes'] for s in partial) // len(partial)} bytes on average, a whole one "
              f"{sum(s['bytes'] for s in whole) // max(1, len(whole))}")
-    if res.get("ok"):
+    if res.get("ok") and app_seen is None and not res.get("focused"):
+        # the program never got the front (a window nobody asked for kept it): nothing changed to push
+        front = res.get("why_not_focused") or window_info(foreground_window()).get("exe")
+        run.check("the user's part arrives when the program in front changes", None,
+                  f"not tested: the program did not come to the front ({front or 'something else had it'})")
+    elif res.get("ok"):
         run.check("the user's part arrives when the program in front changes", app_seen is not None,
                   f"{app_seen:.1f} s after it came to the front" if app_seen is not None else "not within the time")
     if seconds >= 65:
@@ -5179,6 +5731,7 @@ def make_handler(sim: Any, token: str, allow: Optional[list] = None,
 
         def _guard(self, query: dict) -> bool:
             if not ip_allowed(self.client_address[0], allow):
+                self._discard_body()
                 self._json(403, {"ok": False, "error": "not from this network"})
                 return False
             q_token = query.pop("token", None) if self.command == "GET" else None
@@ -5186,8 +5739,22 @@ def make_handler(sim: Any, token: str, allow: Optional[list] = None,
                 return True
             if relay is not None and relay(self.client_address[0], self.client_address[1], self.server.server_address[1]):
                 return True
+            self._discard_body()
             self._json(401, {"ok": False, "error": "token required (Authorization: Bearer <token>)"})
             return False
+
+        def _discard_body(self) -> None:
+            """Read the body of a request that is refused (up to MAX_BODY): an answer sent before the body
+            was read makes Windows reset the connection, and the client sees an abort, not the answer."""
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+            except ValueError:
+                return
+            if 0 < n <= MAX_BODY:
+                try:
+                    self.rfile.read(n)
+                except OSError:
+                    pass
 
         def _body(self) -> Optional[dict]:
             try:

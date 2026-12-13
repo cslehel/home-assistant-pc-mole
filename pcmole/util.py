@@ -303,6 +303,17 @@ def window_status(
     return False, None
 
 
+def intersect_windows(first: Sequence[Window], second: Sequence[Window]) -> list[Window]:
+    """The minutes both ``first`` and ``second`` allow (``[]`` = the whole day, as for each):
+    ``[]`` when neither restricts, ``[(0, 0)]`` ("never") when they have no minute in common."""
+    if not first:
+        return sorted(second)
+    if not second:
+        return sorted(first)
+    out = {(max(s1, s2), min(e1, e2)) for s1, e1 in first for s2, e2 in second if max(s1, s2) < min(e1, e2)}
+    return sorted(out) or [(0, 0)]
+
+
 def windows_cover(outer: Sequence[Window], inner: Sequence[Window]) -> bool:
     """Is every allowed minute of ``inner`` also allowed by ``outer``?  (``[]`` = the whole day.)"""
     if not outer:

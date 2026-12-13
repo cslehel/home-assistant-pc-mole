@@ -101,6 +101,7 @@ UNRECORDED_ATTRIBUTES: dict[str, list[str]] = {
     "limit_details": ["used_minutes", "window_remaining_minutes"],
     "weekly_details": ["used_minutes", "remaining_minutes", "other_pcs_today_minutes"],
     "bedtime_details": ["remaining_minutes"],
+    "sign_in_details": ["remaining_minutes", "within"],
     "focus_details": ["until"],
 }
 # a rule's sensor shows the rule's status (rules.<slug>)
@@ -307,6 +308,16 @@ class EntityFactory:
             spec["enabled"] = False
         return self._entity("select", object_id, spec)
 
+    def time(self, object_id: str, name: str, key: str, *, icon: Optional[str] = None, config: bool = True,
+             attributes_key: Optional[str] = None) -> Entity:
+        """A time of day (``"HH:MM"`` in the state; None: not set); what is set is sent as ``"HH:MM:SS"``."""
+        spec = {"platform": "time", "name": name, "value": key, "icon": icon,
+                "category": "config" if config else None, "command": object_id}
+        if attributes_key:
+            spec["attributes"] = attributes_key
+            spec["unrecorded_attributes"] = unrecorded_attributes(attributes_key)
+        return self._entity("time", object_id, spec)
+
     def camera(self, object_id: str, name: str, *, icon: Optional[str] = None) -> Entity:
         spec = {"platform": "camera", "name": name, "value": "screenshot", "icon": icon}
         return self._entity("camera", object_id, spec)
@@ -491,6 +502,10 @@ class EntityFactory:
             # no device class: "lock" would show a blocked login as "Unlocked"
             e.append(self.binary_sensor(pre + "login_blocked", f"{label} login blocked", User.LOGIN_BLOCKED, icon="mdi:account-lock"))
             e.append(self.binary_sensor(pre + "in_allowed_hours", f"{label} within allowed hours", User.IN_ALLOWED_HOURS, icon="mdi:clock-check"))
+            # sign-in hours: today's start and end (unknown: none); setting one sets every day's
+            e.append(self.time(pre + "sign_in_from", f"{label} sign-in from", User.SIGN_IN_FROM, icon="mdi:clock-start"))
+            e.append(self.time(pre + "sign_out_at", f"{label} sign-out at", User.SIGN_OUT_AT, icon="mdi:clock-end",
+                               attributes_key=User.SIGN_IN_DETAILS))
             e.append(self.number(pre + "limit_today", f"{label} limit today", User.LIMIT_TODAY, icon="mdi:timer-edit"))
             e.append(self.number(pre + "weekday_limit", f"{label} weekday limit", User.WEEKDAY_LIMIT, icon="mdi:calendar-week"))
             e.append(self.number(pre + "weekend_limit", f"{label} weekend limit", User.WEEKEND_LIMIT, icon="mdi:calendar-weekend"))

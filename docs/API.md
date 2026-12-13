@@ -289,7 +289,7 @@ worked out with the same pieces it enforces with:
  "paused": false, "paused_until": null}
 ```
 
-`kind` is `open`, `bedtime` or `hours` (outside the allowed hours); `time_ends_at`
+`kind` is `open`, `bedtime` or `hours` (outside the allowed hours or the sign-in hours); `time_ends_at`
 is when the time left runs out if the PC is used from now on without a break (null
 when no limit counts down today). A user without a limit gets
 `{"managed": false, "spans": []}`.

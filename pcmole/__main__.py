@@ -180,6 +180,11 @@ def cmd_check_config(argv: list[str]) -> int:
             w = p.allowed_windows.get(i) or []
             if w:
                 print(f"      {day}: allowed " + ", ".join(f"{s // 60:02d}:{s % 60:02d}-{e // 60:02d}:{e % 60:02d}" for s, e in w))
+        for i, day in enumerate(days_names):
+            w = p.sign_in_windows.get(i) or []
+            if w:
+                print(f"      {day}: signed in only " + ", ".join(f"{s // 60:02d}:{s % 60:02d}-{e // 60:02d}:{e % 60:02d}" for s, e in w)
+                      + " (signed out at the end)")
         if p.has_bedtime:
             beds = ", ".join(f"{d}={'-' if p.bedtime[i] is None else f'{p.bedtime[i] // 60:02d}:{p.bedtime[i] % 60:02d}'}" for i, d in enumerate(days_names))
             print(f"      bedtime {beds}; wake {p.wake_time[0] // 60:02d}:{p.wake_time[0] % 60:02d}"

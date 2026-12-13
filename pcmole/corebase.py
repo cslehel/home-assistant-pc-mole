@@ -40,6 +40,8 @@ CLOSE_REPEAT_SECONDS = 2.5           # a close is not asked again sooner (at lea
                                      # answer wakes the loop at once, before its next report can say the window went
 AGENT_EXIT_WINDOW = 600.0             # an agent that exits more than AGENT_EXIT_LIMIT times within this is being killed
 AGENT_EXIT_LIMIT = 2
+SESSION_ENDING_HOLD_SECONDS = 300.0   # after an agent said its session is ending (sign-out, shutdown): no new agent is
+                                      # started there, nor its end taken for tampering, for this long at most
 TAMPER_REPEAT_SECONDS = 600.0         # the same reason is announced again at most this often
 CLOCK_JUMP_SECONDS = 60.0             # wall clock and monotonic clock disagree by more than this: the clock was set
 CLOCK_CHECK_MAX_GAP = 120.0           # ... between two ticks at most this far apart (so sleep is not flagged)
@@ -143,7 +145,7 @@ PARENTAL_ACTIONS = frozenset({
     "add_minutes", "earn", "reward", "set_limit", "set_bonus", "clear_overrides", "block", "unblock", "focus",
     "focus_off", "extend_bedtime", "bedtime_extension", "rule_enabled", "rule_limit", "rule_set", "set_rule",
     "rule_remove", "remove_rule", "block_item", "unblock_item", "time_request_answer", "set_profile", "screenshot",
-    "limits", "limit_enabled", "breaks", "parent_present", "pin", "pin_lock", "clear_tamper"})
+    "limits", "limit_enabled", "breaks", "parent_present", "pin", "pin_lock", "clear_tamper", "set_sign_in_hours"})
 PARENTAL_PC_ENTITIES = frozenset({"time_limits_enabled", "parent_pin", "parent_present"})
 WORKPLACE_USER_COMMANDS = frozenset({"volume", "muted", "display", "logoff", "lock", "message"})
 # the PC's entities that change what counts as work and the work hours -> the set_workplace field
@@ -168,6 +170,8 @@ class _AgentSlot:
     exits: list = field(default_factory=list)   # monotonic times the agent exited without being asked to
     expected_exit: bool = False       # we told it to exit (new settings): the next exit is not suspicious
     was_active: bool = False          # the seat was active at the last look
+    ending_since: float = NEVER       # monotonic; when the agent said Windows is ending its session (sign-out)
+    ending_logon: Optional[float] = None   # the logon time of the session that was ending (a new one has another)
 
 
 @dataclass

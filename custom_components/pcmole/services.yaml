@@ -51,6 +51,17 @@ clear_overrides:
     device_id: *device
     user: *user
     pin: *pin
+set_sign_in_hours:
+  fields:
+    device_id: *device
+    user: *user
+    start:
+      example: "07:00:00"
+      selector: {time: {}}
+    end:
+      example: "20:00:00"
+      selector: {time: {}}
+    pin: *pin
 block:
   fields:
     device_id: *device

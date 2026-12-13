@@ -150,6 +150,7 @@ may take up to about 10 minutes (a long-poll, a scenario waited for).
 | `kill_agent`, `suspend_agent seconds=90`, `timezone set="..." \| restore=true` | tampering, as a child might |
 | `wait seconds=`, `wait_for kind=... [id=] [text~=...] [since=] [timeout=]` | waiting for something |
 | `me [fields=...]`, `pcmole path=/api/... [method=POST body={...}]`, `configure ...` | PC Mole from this seat |
+| `sign_in_hours_finish [pin=]` | after a `sign_in_hours` run the sign-out ended: put the sign-in hours back if that failed, and record what PC Mole logged (done by itself at the start and when given a token) |
 | `screenshot`, `scenario`, `scenario_result`, `scenario_cancel`, `exit confirm=true` | |
 
 `wait_for` matches every field given: equal (text without case, a list for any
@@ -172,6 +173,7 @@ of them), `field~=text` contains, and `field>=n` / `field<=n` compare numbers
 | `agent_started`, `agent_exited`, `agent_killed`, `agent_suspended` | PC Mole's agent in this session |
 | `human_input` | input the simulator did not make: somebody uses the PC (or PC Mole woke the display) |
 | `action`, `action_failed`, `scenario_*`, `error`, `started`, `stopped` | the simulator itself |
+| `sign_in_hours_restored`, `sign_in_hours_restore_failed`, `sign_in_hours_pending`, `sign_in_hours_result` | after a `sign_in_hours` run the sign-out ended: the hours put back (or why not yet), and what PC Mole's event log says (`pcmole.signed_out`, `pcmole.locked`) |
 
 ## Scenarios
 
@@ -188,18 +190,19 @@ are off then.
 | `smoke` | both | session, PC Mole's agent and API, the service's health (degraded, a part that did not start, the database, what `config.yaml` is warned about), this user in PC Mole's state, presence turns active, the program in front is seen |
 | `classify [items=[...]] [seconds=8]` | both | what PC Mole makes of a game by name, by window title, full screen, an ordinary program, a full-screen media player, a website (activity, app, domain, `work` in workplace mode) |
 | `measure seconds=120 [app=\|url=] [input=active\|none] [audio] [expect={...}]` | both | how a stretch of use is counted: the change of every counter next to the minutes that passed. `expect` per counter: `all`, `-all`, `none` or minutes; `a+b` adds counters. Default: `used_minutes` all (parental), `work_minutes+other_minutes` all (workplace) |
-| `presence [phases=active,idle,passive,away,back]` | both | presence follows the seat: idle after `activity.idle_seconds`, passive with sound, away later (about 12 minutes; hands off) |
+| `presence [phases=active,idle,passive,away,back]` | both | presence follows the seat: idle after `activity.idle_seconds`, passive with sound (skipped on a muted seat), away later (about 12 minutes; hands off) |
 | `blocked_app name=X.exe [expect=closed\|open] [timeout=90]` | parental (`open` in workplace) | the program is ended (exit code 15), `app_close` in PC Mole's event log, the reason in the user's state (`activity_details.closed`: what the tray and *My time* show), what the user was told |
-| `blocked_site url=... [hold_shift] [private] [browser=]` | parental | the tab or window closes, the reason is in the user's state; with `hold_shift=true` PC Mole must close the browser or lock instead of sending Ctrl+W |
+| `blocked_site url=... [hold_shift] [private] [browser=]` | parental | the tab or window closes (or the seat is locked), the reason is in the user's state; with `hold_shift=true` (Shift down before the page opens; in Firefox once its window is there) PC Mole must close the browser or lock instead of sending Ctrl+W, and a close that came before Shift was down is a `skip` |
 | `time_up [minutes=2] [timeout=600] [pin=]` | parental, token | sets today's limit so that `minutes` are left, records every warning and the end (lock, log off, program closed), puts the limit back |
 | `tamper_agent how=kill [times=3] \| how=suspend [seconds=150]` | parental | a new agent starts; tampering is flagged (`agent_killed`, `agent_silent`). The flag stays until a parent clears it (`clear_tamper`) |
 | `security` | both | the account is no administrator, no risky privileges, PC Mole's data folder and config are closed to it, the service cannot be stopped or changed, its process cannot be ended, the program folder is not writable, commands need a token, the page for the user (*My time*, *My activity*) is loopback-only and gives nothing without a link |
 | `workplace_privacy [dwell=20]` | workplace, token | a window title and a page address with a random marker never reach PC Mole's API (status, users, report, events, catalog); reads without a token and screenshots are refused |
 | `multiseat [lock=false]` | both | a seat of ASTER or Hydra Multi-Seat: what Windows says about the sessions from this seat (station, state, Hydra's flag file and service) next to what PC Mole makes of them: the multiseat software it found, this session taken as a seat in use, its agent, input and the program in front of this seat alone, every other seat. `lock=true` (token) also asks PC Mole to lock the seat |
+| `sign_in_hours [minutes=2] [closed=3] [timeout=300] [pin=]` | parental, token | the end of the sign-in hours: signing in is closed today from `minutes` from now for `closed` minutes (only narrower: no PIN), the state counts down and the day's schedule is closed then, the user is warned, and the session ends with a **sign-out, not a lock** - whatever the user's `action`. The sign-out ends the simulator: as Windows ends the session it records how and puts the hours back (`pin=` with a parent PIN); signing in is open again after `closed` minutes in any case. At its next start with a token it finishes (`sign_in_hours_result`) |
 | `pause [minutes=2] [pin=]` | parental, token | a pause that ends by itself: the state and the day's schedule say until when, the user is told, the event log records who asked, and the pause is over at its time without anybody ending it |
 | `my_time [secret=] [request=false] [pin=]` | parental, token | the *My time* page: on 127.0.0.1 only, nothing without a link, the figures of the link's owner are those of PC Mole's state, the reasons of what was closed, the download. With `secret=` (the base32 secret of one amount of `time_limits.offline_codes`): a code is typed in, granted once, refused the second time, and its bonus taken back |
 | `reports [days=7]` | both | `GET /api/users/<user>/schedule` (spans that cover the day, the one of this minute agreeing with whether the PC is open, the state's figures) and `GET /api/users/<user>/export` as JSON and CSV (today's total is the state's) |
-| `focus [minutes=10] [app=] [allowed=] [allow_site=] [url=] [pin=]` | parental, token | focus mode from the seat: a program that is not allowed is closed and the state says why, an allowed one stays, a new tab next to an allowed page costs the tab and not the browser, a website that is not allowed is closed; focus mode is ended again |
+| `focus [minutes=10] [app=] [allowed=] [allow_site=] [url=] [pin=]` | parental, token | focus mode from the seat: a program that is not allowed is closed and the state says why, an allowed one stays, a new tab next to an allowed page costs the tab and not the browser, a website that is not allowed is closed; focus mode is ended again. The focus period it starts allows the simulator itself (with a parent PIN set, only with `pin=`) |
 | `agent_required [timeout=300]` | parental | `agent.required`: ends every agent that starts in this session until the seat is locked (or logged off), and looks for the `agent_required` event and what the user was told. Leaves a tamper flag and a locked seat |
 | `bounds [pin=]` | parental, token | minutes through the API are bounded where they are stored (a bonus of a thousand million minutes is a day at most, either way), what is no number is refused, a pause or a focus period that long is refused, the event log records who asked (`origin`); today's bonus is put back |
 | `delta_push [seconds=70]` | both | changes only (`/api/ws?delta=1`, what Home Assistant asks for): the first state whole, the next ones partial, one arrives also when nothing changed, the user's part arrives when the program in front changes, a whole state about once a minute, and the state put together from the parts is the one the API serves |
@@ -234,6 +237,21 @@ call scenario focus wait=true url=<a website focus mode does not allow>
 call scenario pause minutes=2 wait=true                        (the seat may be locked after the minute of grace)
 call scenario agent_required                                   (agent.required: lock; ends with a locked seat)
 ```
+
+**Sign-in hours** (child account whose `action` is `lock`, a token that may send commands):
+
+```
+call scenario sign_in_hours minutes=2 closed=3 wait=true       (signs the session out: no answer comes back)
+  ... sign in again after the closed minutes, start the simulator (autostart on helps), give it the token:
+call configure pcmole_token=<token>                            (puts the hours back if need be, reads PC Mole's log)
+call events kind=scenario_check,session_end,sign_in_hours_restored,sign_in_hours_restore_failed,sign_in_hours_result
+```
+
+The checks of the run are in the timeline (`scenario_check`); `sign_in_hours_result`
+says what PC Mole logged (`signed_out`: a log off for the sign-in hours, `locked`:
+a lock instead). With a parent PIN set, give it as `pin=`: putting the hours back
+widens them. If they could not be put back, the closed minutes stay on that day of
+the week until `call do sign_in_hours_finish pin=<PIN>` or `pcmole.clear_overrides`.
 
 The simulator computes the code for `secret=` itself, as a parent's
 authenticator app does; the secret is not kept and appears in no result.
@@ -296,7 +314,9 @@ call scenario measure seconds=300 input=none wait=true expect={"work_details.idl
   *Do not disturb* on, Windows may not show them but still records them.
 - `open_url` needs a browser that opens a window without asking anything; start
   a freshly installed browser once by hand. Tabs are judged by the window
-  title, so leave the test window to the simulator.
+  title, so leave the test window to the simulator. The scenarios use Edge
+  unless `browser=` names another (`chrome`, `firefox`, `brave`, `default`);
+  where it is not installed, what needs it is a `skip`.
 - Stand-in programs are copies of the simulator under other names in
   `%LOCALAPPDATA%\pcmole-usersim\apps`. An antivirus may scan or block them; an
   exclusion for that folder helps (see [docs/ANTIVIRUS.md](../../docs/ANTIVIRUS.md)).

@@ -32,6 +32,17 @@ from .statekeys import RULES, Pc, Rule, User
 log = logging.getLogger("pcmole.core")   # one logger for the orchestrator, whatever file a part is in
 
 
+def _windows_by_day(windows: dict[int, list]) -> dict[str, str]:
+    """Windows per day of the week as text, as config.yaml reads it back: ``{"mon": "07:00-20:00", ...}``
+    ("any": no restriction, "never": none open that day)."""
+    out = {}
+    for i, day in enumerate(DAYS):
+        day_windows = windows.get(i, [])
+        out[day] = (", ".join(f"{s // 60:02d}:{s % 60:02d}-{e // 60:02d}:{e % 60:02d}" for s, e in day_windows if e > s)
+                    or ("never" if day_windows else "any"))
+    return out
+
+
 class PayloadsMixin:
     def health(self) -> dict[str, Any]:
         return {
@@ -293,6 +304,8 @@ class PayloadsMixin:
                     User.PAUSE_DETAILS: self._pause_details(user, st, now),
                     User.LOGIN_BLOCKED: st.block_desired,
                     User.IN_ALLOWED_HOURS: st.in_window,
+                    # today's sign-in hours (the time entities; None: none today) and where they come from
+                    **self._sign_in_payload(user, policy, st, today),
                     "grace_active": st.grace_active,
                     "out_of_time": st.out_of_time,
                     "limiting_factor": st.limiting_factor,
@@ -342,6 +355,7 @@ class PayloadsMixin:
                             day: ", ".join(f"{s // 60:02d}:{s % 60:02d}-{e // 60:02d}:{e % 60:02d}" for s, e in policy.allowed_windows.get(i, [])) or "any"
                             for i, day in enumerate(DAYS)
                         },
+                        "sign_in_hours": _windows_by_day(self.timekeeper.sign_in_windows(user, policy)),
                         "bedtime_schedule": {day: _hhmm(policy.bedtime.get(i)) for i, day in enumerate(DAYS)} if policy.has_bedtime else None,
                         "block_method": self.cfg.time_limits.block_method,
                         "count_idle": policy.count_idle, "count_passive": policy.count_passive,
@@ -353,6 +367,23 @@ class PayloadsMixin:
                 }
             )
         return payload
+
+    def _sign_in_payload(self, user: str, policy: UserPolicy, st: TimeStatus, today: date) -> dict[str, Any]:
+        tk = self.timekeeper
+        span = tk.sign_in_span(user, today.weekday(), policy)
+        override = tk.sign_in_override(user)
+        return {
+            User.SIGN_IN_FROM: None if span is None else _hhmm(span[0]),
+            User.SIGN_OUT_AT: None if span is None else _hhmm(span[1]),
+            User.SIGN_IN_DETAILS: {
+                "today": None if span is None else f"{_hhmm(span[0])}-{_hhmm(span[1])}",
+                "within": st.in_sign_in_hours,
+                "remaining_minutes": None if st.sign_in_remaining_seconds is None
+                else round(st.sign_in_remaining_seconds / 60),
+                "source": "config" if override is None else "Home Assistant",
+                "schedule": _windows_by_day(tk.sign_in_windows(user, policy)),
+            },
+        }
 
     def _pause_details(self, user: str, st: TimeStatus, now: datetime) -> dict[str, Any]:
         until = self.timekeeper.blocked_until(user) if st.manually_blocked else None

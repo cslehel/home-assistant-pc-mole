@@ -32,18 +32,29 @@ from .power import send_wol
 from .rules import closable, focus_text, rule_loosens
 from .store import Store
 from .timekeeper import MAX_PAUSE_MINUTES
-from .util import NO_LIMIT, slugify
+from .util import NO_LIMIT, parse_hhmm, slugify
 from .workplace import OVERRIDABLE, change_workplace, hours_summary
 
 from .corebase import (
     MAX_BLOCKED_ITEMS, MAX_CUSTOM_RULES, MAX_FOCUS_MINUTES, MAX_QUEUED_COMMANDS, NEVER, PARENTAL_ACTIONS,
     PARENTAL_PC_ENTITIES, RULE_FIELDS, SETTING_BLOCKED_ITEMS, SETTING_CUSTOM_RULES, SETTING_TAMPER,
     SETTING_TIME_REQUEST, SETTING_USERSIM_RELAY, SETTING_WORKPLACE, WORKPLACE_ENTITY_COMMANDS,
-    WORKPLACE_USER_COMMANDS, _clean, _is_app_item, _iso, _redact, _workplace_refusal, normalize_block_item,
+    WORKPLACE_USER_COMMANDS, _clean, _hhmm, _is_app_item, _iso, _redact, _workplace_refusal, normalize_block_item,
     notify_level,
 )
 
 log = logging.getLogger("pcmole.core")   # one logger for the orchestrator, whatever file a part is in
+
+_TIME_OF_DAY = re.compile(r"^(\d{1,2}:\d{2})(?::([0-5]\d)(?:\.\d+)?)?$")
+
+
+def time_of_day(text: object) -> int:
+    """``"07:30"`` or ``"07:30:00"`` (what a time entity sends) -> 450; ``ValueError`` otherwise."""
+    match = _TIME_OF_DAY.match(str(text).strip())
+    minute = parse_hhmm(match.group(1)) if match else None
+    if minute is None or minute >= 1440:
+        raise ValueError(f"not a time of day: {_clean(str(text), 40)!r} (expected HH:MM)")
+    return minute
 
 
 class CommandsMixin:
@@ -659,10 +670,43 @@ class CommandsMixin:
             result = self._answer_time_request(user, sub == "approve_time_request", pin=pin)
         elif sub == "profile":
             result = self._set_profile(user, text, pin)
+        elif sub in ("sign_in_from", "sign_out_at"):
+            result = self._set_sign_in_edge(user, policy, sub == "sign_in_from", text, today, pin)
         else:
             log.warning("unknown user command %s for %s", _clean(sub, 60), user)
             return {"ok": False, "error": f"unknown user command {sub}"}
         return result
+
+    def _set_sign_in_edge(self, user: str, policy: Optional[UserPolicy], start: bool, text: str, today: date,
+                          pin: Any) -> dict[str, Any]:
+        """One end of the sign-in hours, from its time entity: today's other end is kept, and
+        the two then hold for every day (they replace config.yaml's until clear_overrides)."""
+        if policy is None or policy.unlimited:
+            return {"ok": False, "error": f"{user} has no limits: sign-in hours do not apply"}
+        try:
+            minute = time_of_day(text)
+        except ValueError as exc:
+            return {"ok": False, "error": str(exc)}
+        span = self.timekeeper.sign_in_span(user, today.weekday(), policy) or (0, 0)
+        begin, end = (minute, span[1]) if start else (span[0], minute)
+        if begin == end and begin != 0:
+            return {"ok": False, "error": "sign-in from and sign-out at cannot be the same time"}
+        # (00:00 to 00:00 is the whole day: no sign-in hours; an end at 00:00 is midnight)
+        hours = "all" if begin == end else f"{_hhmm(begin)}-{_hhmm(end)}"
+        return self._set_sign_in_hours(user, hours, pin)
+
+    def _set_sign_in_hours(self, user: str, hours: Optional[object], pin: Any,
+                           action: str = "sign_in_hours") -> dict[str, Any]:
+        """Sign-in hours from Home Assistant (None: config.yaml's again); wider ones need the PIN."""
+        tk = self.timekeeper
+        try:
+            tk.check_sign_in_hours(hours)
+        except ValueError as exc:
+            return {"ok": False, "error": f"sign-in hours: {exc}"}
+        if tk.is_loosening_sign_in(user, hours) and (ref := self._gate("grant", action, user, pin)):
+            return ref
+        tk.set_sign_in_hours(user, hours)
+        return {"ok": True}
 
     def _dispatch_rule(self, user: str, policy: UserPolicy, rest: str, text: str, today: date, pin: Any) -> dict[str, Any]:
         for rule in sorted(policy.rules, key=lambda r: len(r.slug), reverse=True):
@@ -827,6 +871,18 @@ class CommandsMixin:
             tk.set_weekly_limit(user, None)
             tk.set_bonus_minutes(user, today, 0)
             tk.set_bedtime_extension(user, tk.bedtime_day(user, now), 0)
+            if tk.sign_in_override(user) is not None:
+                tk.set_sign_in_hours(user, None)
+        elif action == "set_sign_in_hours":
+            if (err := need_user()):
+                return err
+            if policy is None or policy.unlimited:
+                return {"ok": False, "error": f"{user} has no limits: sign-in hours do not apply"}
+            # no hours (or empty ones): config.yaml's sign-in hours apply again
+            hours = data.get("hours")
+            if hours is None or (isinstance(hours, str) and not hours.strip()):
+                hours = None
+            result = self._set_sign_in_hours(user, hours, pin, action)
         elif action in ("block", "unblock"):
             if (err := need_user()):
                 return err

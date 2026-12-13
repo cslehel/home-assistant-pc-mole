@@ -1,7 +1,7 @@
 """A user's day as a list of spans: when the PC is open to them and why not otherwise.
 
 Worked out with the same pieces the time keeper enforces with (the allowed hours
-of the policy in force, the bedtime windows with their extensions, the focus
+of the policy in force with the sign-in hours, the bedtime windows with their extensions, the focus
 schedule), so the picture a dashboard draws and what really happens cannot part
 ways - and "why can he not log in at 6:50?" has its answer on the screen.
 """
@@ -61,7 +61,7 @@ def day_schedule(tk: TimeKeeper, user: str, now: datetime) -> Optional[dict[str,
     day = now.date()
     weekday = day.weekday()
     st = tk.status(key, now)
-    allowed = list(policy.allowed_windows.get(weekday, []))
+    allowed = tk.allowed_windows(key, weekday, policy)   # (the sign-in hours count as allowed hours)
     bedtime = None
     if policy.has_bedtime:
         ext = tk._bedtime_ext(key, policy, day)[2]                           # noqa: SLF001 - as status() does

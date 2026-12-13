@@ -336,6 +336,32 @@
         }
       }
     },
+    "set_sign_in_hours": {
+      "name": "Set sign-in hours",
+      "description": "Set when a user may be signed in, the same every day: outside these hours signing in is blocked, and at the end the user is warned and signed out. Without a start and an end the sign-in hours from the PC's configuration apply again. Wider hours need the parent PIN.",
+      "fields": {
+        "device_id": {
+          "name": "PC",
+          "description": "The PC to send this to. Optional when only one PC is configured. PC Mole (all PCs) sends it to every PC, for the actions where that makes sense."
+        },
+        "user": {
+          "name": "User",
+          "description": "Windows login name of the user."
+        },
+        "start": {
+          "name": "Sign-in from",
+          "description": "From when the user may sign in. Give it with the end, or leave both empty for the configured sign-in hours."
+        },
+        "end": {
+          "name": "Sign-out at",
+          "description": "When the user is signed out; before the start it is after midnight, 00:00 is midnight. 00:00 to 00:00 is the whole day."
+        },
+        "pin": {
+          "name": "Parent PIN",
+          "description": "Needed for actions that loosen a limit when a parent PIN is configured and not unlocked."
+        }
+      }
+    },
     "block": {
       "name": "Pause access",
       "description": "Pause a user's computer access now (log off and block login). With minutes or a time the pause ends by itself; without, it lasts until it is lifted.",

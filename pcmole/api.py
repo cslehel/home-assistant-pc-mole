@@ -1445,7 +1445,8 @@ class _Handler(BaseHTTPRequestHandler):
         query = usersim_relay.forwarded_query(url.query)
         target = tail + (f"?{query}" if query else "")
         if usersim_relay.logged(method, tail, body):
-            api.backend.api_usersim_log(user, usersim_relay.describe(method, tail, body))
+            with self._said_by():   # the event log says who asked, as it does for a command
+                api.backend.api_usersim_log(user, usersim_relay.describe(method, tail, body))
         try:
             status, ctype, data = usersim_relay.forward(found[0]["port"], method, target,
                                                         raw if method == "POST" else None)

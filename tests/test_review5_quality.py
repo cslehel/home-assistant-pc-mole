@@ -70,7 +70,7 @@ def test_every_name_is_used_by_the_catalog_and_by_what_builds_the_state():
 
 def test_the_catalog_writes_no_name_of_the_state_as_text():
     """A key or attribute mapping given as plain text is a name that exists on one side only."""
-    positions = {"sensor": 2, "s": 2, "binary_sensor": 2, "switch": 2, "number": 2, "select": 2}
+    positions = {"sensor": 2, "s": 2, "binary_sensor": 2, "switch": 2, "number": 2, "select": 2, "time": 2}
     keywords = {"attributes_key", "key", "installed_key", "latest_key", "in_progress_key", "url_key", "summary_key",
                 "notes_key", "percentage_key"}
     plain = []

@@ -8,7 +8,10 @@ The scenarios wait in real time, so the simulated PC's clock follows the real on
 from __future__ import annotations
 
 import base64
+import os
 import re
+import shutil
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -65,6 +68,8 @@ class Seat:
     me = usersim.Simulator.me
     poll_me = usersim.Simulator.poll_me
     pcmole_mode = usersim.Simulator.pcmole_mode
+    finish_sign_in_hours = usersim.Simulator.finish_sign_in_hours
+    _finish_sign_in_hours = usersim.Simulator._finish_sign_in_hours
 
     def __init__(self, pc: Sim, url: str, sid: int = 2, user: str = "kevin"):
         self.pc, self.session_id, self.user = pc, sid, user
@@ -75,6 +80,9 @@ class Seat:
         self.front: dict = {}
         self._seen = 0
         self._n = 0
+        self.dir = tempfile.mkdtemp(prefix="usersim-seat-")
+        self.session_end_hooks: list = []
+        self._ended = False
 
     def _check_agent(self) -> None:
         pass
@@ -95,8 +103,18 @@ class Seat:
             return {"ok": True}
         return {"ok": False, "error": f"this seat has no {name}"}
 
+    def _session_ends(self) -> None:
+        """Windows signs the session out: what the simulator's session window sees (on a thread of its own)."""
+        self.events.add("session_ending", logoff=True, note="Windows asks whether the session may end")
+        self.events.add("session_end", logoff=True, note="the session ends now")
+        for hook in list(self.session_end_hooks):
+            hook({"logoff": True})
+
     def after_tick(self) -> None:
         """What the seat's agent would do with what the service sent it, as the simulator sees it."""
+        if not self._ended and self.session_id in self.pc.sessions.logged_off:
+            self._ended = True
+            threading.Thread(target=self._session_ends, daemon=True).start()
         new, self._seen = self.pc.agents.sent[self._seen:], len(self.pc.agents.sent)
         for sid, message in new:
             if sid != self.session_id:
@@ -159,6 +177,7 @@ class Pc:
         for server in (self.api, self.page):
             if server is not None:
                 server.stop()
+        shutil.rmtree(self.seat.dir, ignore_errors=True)
 
     def scenario(self, name: str, **params) -> usersim.ScenarioRun:
         run = usersim.ScenarioRun(self.seat, "s1", name, params)
@@ -298,6 +317,43 @@ def test_focus_mode_closes_what_is_not_allowed_and_says_why(pc):
     assert got["focus mode ended again"] == "pass" and one.sim.orch.api_user("kevin")["focus_active"] is False
 
 
+def _console_in_front_after_a_close(one, monkeypatch):
+    """As on a real seat: when a program the scenario started is closed, the simulator's own console comes to the
+    front - for a moment long enough for PC Mole to look at it."""
+    monkeypatch.setattr(usersim, "own_exe_name", lambda: "pcmole-usersim.exe")
+    plain_do = one.seat.do
+
+    def do(name, params):
+        res = plain_do(name, params)
+        if name == "close":
+            one.sim.show(one.seat.session_id, name="pcmole-usersim.exe", title=r"C:\Users\Kevin\pcmole-usersim.exe")
+            time.sleep(1.0)
+        return res
+
+    monkeypatch.setattr(one.seat, "do", do)
+
+
+def test_focus_mode_spares_the_simulator_itself(pc, monkeypatch):
+    """ALIEN-17-R4: focus mode closed the simulator's own window when it came to the front between the steps -
+    twice - and the run was lost."""
+    one = pc(FULL)
+    _console_in_front_after_a_close(one, monkeypatch)
+    run = one.scenario("focus", minutes=5, stay=3, timeout=20)
+    closes = [m for sid, m in one.sim.agents.sent if sid == 2 and m.get("type") == "close"]
+    assert closes and all(m.get("name") != "pcmole-usersim.exe" for m in closes), closes
+    assert results(run)["focus mode ended again"] == "pass"
+    assert one.sim.orch.store.recent_events(5, kind="focus_start")[0]["user"] == "kevin"
+
+
+def test_focus_mode_with_a_pin_and_none_given_says_what_it_could_not_allow(pc, monkeypatch):
+    """An extra allow-list is a grant: with a parent PIN and no pin=, focus mode starts without it, and says so."""
+    one = pc(FULL.replace("  users:", "  parent_pin: '4711'\n  users:", 1))
+    _console_in_front_after_a_close(one, monkeypatch)
+    run = one.scenario("focus", minutes=5, stay=3, timeout=20)
+    assert results(run)["focus mode started for 5 min"] == "pass"
+    assert any("without allowing the simulator (pcmole-usersim.exe)" in n for n in run.notes), run.notes
+
+
 WINDOWS_SAYS = [{"id": 0, "station": "Services", "state": "disconnected", "user": ""},
                 {"id": 1, "station": "Console", "state": "active", "user": "dad"},
                 {"id": 2, "station": "", "state": "disconnected", "user": "kevin"}]
@@ -317,6 +373,51 @@ def test_a_hydra_seat_as_windows_and_pc_mole_see_it(pc, monkeypatch):
     assert got["input at this seat makes this seat's session active"] == "pass"
     assert got["the seat was locked"] == "pass"
     assert run.data["pcmole"]["multiseat"] == "hydra" and run.data["hydra"]["on"] is True
+
+
+def test_a_further_hydra_seat_that_windows_calls_the_console(pc, monkeypatch):
+    """ALIEN-17-R4: from Hydra's second seat Windows named that seat's own session as the console's, and the
+    scenario called it the first seat; a program started there did not get the front, and the check blamed
+    one user at two seats (they were two)."""
+    monkeypatch.setattr(usersim, "windows_sessions", lambda: [dict(s) for s in WINDOWS_SAYS])
+    monkeypatch.setattr(usersim, "hydra_signs", lambda: dict(HYDRA_ON))
+    monkeypatch.setattr(usersim, "IS_WIN", True)
+    monkeypatch.setattr(usersim.w, "WTSGetActiveConsoleSessionId", lambda: 2, raising=False)
+    one = pc(BASE, seat_of="hydra")
+    plain_do = one.seat.do
+    kept = "Windows left AlienwareOn-ScreenDisplay.exe (no title) in front; a person has to click the window once"
+
+    def do(name, params):
+        if name == "fake_app":
+            return {"ok": True, "focused": False, "why_not_focused": kept, "id": "f1", "hwnd": 1001, "pid": 9}
+        return plain_do(name, params)
+
+    monkeypatch.setattr(one.seat, "do", do)
+    run = one.scenario("multiseat", timeout=5)
+    got = results(run)
+    check = "PC Mole sees the program in front of this seat"
+    assert got.pop(check) == "skip" and kept in next(c["detail"] for c in run.checks if c["check"] == check)
+    assert set(got.values()) == {"pass"}, run.checks
+    assert run.data["console_session"] == 2
+    assert any(n.startswith("this is a further seat; PC Mole should take it for a hydra seat") for n in run.notes), run.notes
+
+
+def test_measure_judges_its_own_program_only(pc, monkeypatch):
+    """ALIEN-17-R4: the timeline of an earlier run had an f1 that closed after 2.8 s; measure took it for its own
+    f1 and warned that the program closed while measured."""
+    one = pc(BASE)
+    one.seat.events.add("process_exit", id="f1", name="usersim-probe.exe", after_s=2.8, meaning="a run before")
+    plain_do = one.seat.do
+
+    def do(name, params):   # no window handle: nothing on this PC is brought to the front
+        res = plain_do(name, params)
+        return dict(res, hwnd=None) if name == "fake_app" else res
+
+    monkeypatch.setattr(one.seat, "do", do)
+    run = one.scenario("measure", seconds=10, app="usersim-homework.exe")
+    got = results(run)
+    assert "the program stayed open while measured" not in got, run.checks
+    assert got["used_minutes all"] == "pass"
 
 
 def test_a_hydra_seat_that_pc_mole_does_not_take_for_one(pc, monkeypatch):
@@ -358,6 +459,75 @@ def test_changes_only_as_home_assistant_asks_for_them(pc):
     assert len(run.data["pushes"]) > 10 and run.data["pushes"][0]["partial"] is False
 
 
+def test_a_program_that_never_got_the_front_is_no_failure_of_the_push(pc, monkeypatch):
+    """ALIEN-17-R4: Windows' "Open with" kept the front, the program never came forward - and delta_push failed
+    "the user's part arrives when the program in front changes"."""
+    one = pc(BASE)
+    plain_do = one.seat.do
+
+    def do(name, params):
+        if name == "fake_app":   # started, but the front stayed where it was
+            return {"ok": True, "focused": False, "id": "f9", "name": params["name"], "hwnd": 1009, "pid": 9}
+        return plain_do(name, params)
+
+    monkeypatch.setattr(one.seat, "do", do)
+    monkeypatch.setattr(usersim, "window_info", lambda hwnd: {"hwnd": hwnd, "exe": "OpenWith.exe"})
+    run = one.scenario("delta_push", seconds=10)
+    got = results(run)
+    check = "the user's part arrives when the program in front changes"
+    assert got.pop(check) == "skip" and "OpenWith.exe" in next(c["detail"] for c in run.checks if c["check"] == check)
+    assert set(got.values()) == {"pass"}, run.checks
+
+
+def test_classify_judges_only_what_is_in_front(pc, monkeypatch):
+    """ALIEN-17-R4: Windows' "Open with" took the front from the first program, and classify judged what PC Mole
+    said of that window; a website whose browser did not open, and one with no expectation, gave no check."""
+    one = pc(BASE)
+    seat, plain_do = one.seat, one.seat.do
+    front = {"hwnd": 0, "exe": "explorer.exe"}
+
+    def do(name, params):
+        res = plain_do(name, params)
+        if name == "fake_app":
+            front.update(hwnd=res["hwnd"], exe=params["name"])
+        return res
+
+    def foreground_window():
+        if front["exe"] == "RobloxPlayerBeta.exe":   # by the time the simulator looks, "Open with" is in front
+            one.sim.show(seat.session_id, name="OpenWith.exe")
+            front.update(hwnd=1, exe="OpenWith.exe")
+        return front["hwnd"]
+
+    monkeypatch.setattr(seat, "do", do)
+    monkeypatch.setattr(usersim, "foreground_window", foreground_window)
+    monkeypatch.setattr(usersim, "window_info", lambda hwnd: {"hwnd": hwnd, "exe": front["exe"]})
+    run = one.scenario("classify", seconds=2, items=[
+        {"app": "RobloxPlayerBeta.exe", "title": "Roblox", "expect": "gaming", "why": "the games list"},
+        {"app": "usersim-editor.exe", "title": "usersim editor", "expect": "app", "why": "an ordinary program"},
+        {"app": "usersim-notes.exe", "title": "usersim notes", "why": "seen, nothing expected"},
+        {"url": "https://en.wikipedia.org/wiki/Main_Page", "why": "a website"}])
+    assert results(run) == {"RobloxPlayerBeta.exe: activity gaming (the games list)": "skip",
+                            "usersim-editor.exe: activity app (an ordinary program)": "pass",
+                            "usersim-notes.exe: seen by PC Mole": "pass",
+                            "en.wikipedia.org: seen by PC Mole": "skip"}, run.checks
+    detail = {c["check"]: c["detail"] for c in run.checks}
+    assert "PC Mole saw it, then 'OpenWith.exe' was in front" in detail["RobloxPlayerBeta.exe: activity gaming (the games list)"]
+    assert "this seat has no open_url" in detail["en.wikipedia.org: seen by PC Mole"]
+    assert "app 'usersim-notes.exe'" in detail["usersim-notes.exe: seen by PC Mole"]
+    roblox = run.data["rows"][0]
+    assert roblox["in_front"] is False and roblox["front_was"] == "OpenWith.exe" and roblox["activity"] != "gaming"
+
+
+def test_sound_at_a_muted_seat_is_no_test_of_presence(pc):
+    """ALIEN-17-R4: the seat was muted, and "passive while sound plays" failed."""
+    one = pc(BASE)
+    one.sim.reports[2].muted = True
+    time.sleep(0.5)
+    run = one.scenario("presence", phases=["passive"])
+    assert results(run) == {"passive while sound plays": "skip"}
+    assert "this seat is muted" in run.checks[0]["detail"]
+
+
 def test_the_socket_reads_what_the_server_pushes(pc):
     one = pc(BASE)
     ws = usersim.StateSocket(f"http://127.0.0.1:{one.api.port}", TOKEN, delta=False)
@@ -396,3 +566,112 @@ def test_the_code_of_the_simulator_is_the_code_of_the_service():
         assert usersim.totp_code(secret, at) == totp.code_at(totp.decode_secret(secret), int(at // 30))
     assert usersim.totp_code("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ", 59) == "287082"           # RFC 6238, the last six digits
     assert usersim.totp_code("gezd gnbv gy3t qojq gezd gnbv gy3t qojq", 59) == "287082"
+
+
+# -- sign-in hours ---------------------------------------------------------------------------------
+SIGN_IN = """
+device: {name: TestPC}
+telemetry: {interval_seconds: 0}
+time_limits:
+  users:
+    - name: kevin
+      daily_limit_minutes: 600
+      action: lock
+      grace_seconds: 6
+      warn_at_minutes: [1]
+    - {name: dad, unlimited: true}
+"""
+WITH_PIN = SIGN_IN.replace("time_limits:\n", "time_limits:\n  parent_pin: '4321'\n")
+SIGNED_OUT = "PC Mole signed the user out (not locked the seat)"
+
+
+def _check(run, start: str) -> tuple:
+    """The result and the detail of the check whose name begins with ``start``."""
+    return next((c["result"], c["detail"]) for c in run.checks if c["check"].startswith(start))
+
+
+def test_the_end_of_the_sign_in_hours_signs_out_and_puts_them_back(pc, monkeypatch):
+    monkeypatch.setattr(usersim, "SESSION_END_WAIT", 0.2)
+    one = pc(SIGN_IN, speed=10.0)                                          # a minute in six seconds
+    run = one.scenario("sign_in_hours", minutes=2, closed=3)
+    got = all_pass(run)
+    assert got[SIGNED_OUT] == "pass" and got["the user was warned before (notification or message box)"] == "pass"
+    assert got["the sign-in hours were put back as the session ended"] == "pass"
+    assert got["the state counts down to the sign-out (sign_in_details)"] == "pass"
+    assert got["PC Mole's event log has the sign-out for the sign-in hours"] == "pass"
+    assert _check(run, "PC Mole closed signing in from ")[0] == "pass"
+    assert _check(run, "the day's schedule is closed at ")[0] == "pass"
+    assert run.data["action"] == "lock" and run.data["put_back"] == "config.yaml's"
+    assert re.fullmatch(r"15:0[23]", run.data["closed_from"]) and run.data["pcmole"]["signed_out"]
+    assert one.sim.sessions.logged_off == [2]                            # signed out: no lock
+    assert not one.seat.events.query(0, {"kind": "session", "change": "lock"})
+    assert one.sim.orch.timekeeper.sign_in_override("kevin") is None    # config.yaml's again
+    assert not os.path.exists(os.path.join(one.seat.dir, usersim.SIGN_IN_FILE))
+
+
+def test_with_a_parent_pin_the_hours_are_put_back_at_the_next_start(pc, monkeypatch):
+    monkeypatch.setattr(usersim, "SESSION_END_WAIT", 0.2)
+    one = pc(WITH_PIN, speed=10.0)
+    before = {"weekdays": "07:00-21:00", "weekend": "08:00-22:00"}
+    status, answer = one.seat.pcmole.request("POST", "/api/command", {"action": "set_sign_in_hours", "user": "kevin",
+                                                                      "hours": before, "pin": "4321"})
+    assert status == 200 and answer["ok"], answer
+    tk = one.sim.orch.timekeeper
+    windows = dict(tk.sign_in_windows("kevin"))
+    run = one.scenario("sign_in_hours", minutes=2, closed=3)               # no pin=: narrower needs none ...
+    got = results(run)
+    assert _check(run, "PC Mole closed signing in from ")[0] == "pass" and got[SIGNED_OUT] == "pass"
+    failed = _check(run, "the sign-in hours were put back")                # ... putting them back does
+    assert failed[0] == "FAIL" and "parent pin required" in failed[1] and "next start" in failed[1]
+    assert [c["check"] for c in run.checks].count("the sign-in hours were put back as the session ended") == 1
+    assert run.data["put_back"] == {"mon": "07:00-21:00", "tue": "07:00-21:00", "wed": "07:00-21:00",
+                                    "thu": "07:00-21:00", "fri": "07:00-21:00", "sat": "08:00-22:00", "sun": "08:00-22:00"}
+    path = os.path.join(one.seat.dir, usersim.SIGN_IN_FILE)
+    assert os.path.exists(path)
+    # the next start, with a token but no PIN: still closed, and it says what to do
+    assert one.seat.finish_sign_in_hours()["restored"] is False and os.path.exists(path)
+    refused = one.seat.events.query(0, {"kind": "sign_in_hours_restore_failed"})
+    assert refused and "sign_in_hours_finish pin=" in refused[-1]["note"]
+    done = one.seat.finish_sign_in_hours("4321")                           # sign_in_hours_finish pin=4321
+    assert done["restored"] is True and done["pcmole"]["signed_out"] and not done["pcmole"]["locked"]
+    assert not os.path.exists(path) and one.seat.finish_sign_in_hours() is None
+    assert tk.sign_in_windows("kevin") == windows                         # as before the run
+    result = one.seat.events.query(0, {"kind": "sign_in_hours_result"})[-1]
+    assert result["scenario"] == "s1" and result["ended"]["logoff"] is True and result["pcmole"]["signed_out"]
+
+
+def test_without_a_token_the_next_start_waits_for_one(pc):
+    one = pc(SIGN_IN)
+    path = os.path.join(one.seat.dir, usersim.SIGN_IN_FILE)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write('{"user": "kevin", "restore": null, "set_at": 0, "restored": false}')
+    one.seat.pcmole.token = None
+    assert one.seat.finish_sign_in_hours() == {"restored": False, "detail": "no PC Mole token"}
+    assert one.seat.events.query(0, {"kind": "sign_in_hours_pending"}) and os.path.exists(path)
+    one.seat.pcmole.token = TOKEN
+    assert one.seat.finish_sign_in_hours()["restored"] is True and not os.path.exists(path)
+
+
+def test_nothing_is_closed_when_the_hours_end_before_or_the_day_does(pc):
+    one = pc(SIGN_IN.replace("      action: lock", "      action: lock\n      sign_in_hours: 07:00-15:01"))
+    run = one.scenario("sign_in_hours", minutes=2)
+    assert _check(run, "signing in is open at ")[0] == "skip"
+    assert one.sim.orch.timekeeper.sign_in_override("kevin") is None
+    assert not os.path.exists(os.path.join(one.seat.dir, usersim.SIGN_IN_FILE))
+    late = pc(SIGN_IN, start=datetime(2026, 9, 28, 23, 57))
+    run = late.scenario("sign_in_hours", minutes=2, closed=3)
+    assert results(run)["enough of PC Mole's day is left"] == "skip"
+    assert late.sim.orch.timekeeper.sign_in_override("kevin") is None
+
+
+def test_a_pc_mole_without_sign_in_hours_is_a_skip(pc, monkeypatch):
+    one = pc(SIGN_IN)
+    real = usersim.Simulator.me
+
+    def older(sim):
+        key, payload, why = real(sim)
+        return key, {k: v for k, v in (payload or {}).items() if k != "sign_in_details"}, why
+
+    monkeypatch.setattr(Seat, "me", older)
+    run = one.scenario("sign_in_hours")
+    assert results(run) == {"PC Mole has sign-in hours": "skip"}

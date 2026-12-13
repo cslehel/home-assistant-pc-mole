@@ -11,6 +11,8 @@ Budgets a user can run out of, all evaluated every tick:
 * the **daily** limit (+ bonus minutes, + minutes rolled over from yesterday);
 * the **weekly** limit;
 * the **allowed hours** windows;
+* the **sign-in hours**: like the allowed hours, but at their end the user is signed
+  out whatever ``action`` says (the allowed hours apply ``action``, which may lock);
 * the **bedtime** schedule (separate, extendable from HA, auto-extended while a
   parent is home);
 * a **manual** pause from HA.
@@ -20,6 +22,7 @@ Focus (homework) mode can pause the daily/weekly budget; per-app rules are in
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import time
@@ -27,11 +30,11 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
-from .config import NORMAL_PROFILE, RewardConfig, TimeLimitsConfig, UserPolicy
+from .config import NORMAL_PROFILE, RewardConfig, TimeLimitsConfig, UserPolicy, parse_sign_in_hours
 from .messages import Messages
 from .models import SessionInfo
 from .store import Store
-from .util import NO_LIMIT, Window, clamp, window_status, windows_cover
+from .util import NO_LIMIT, Window, clamp, intersect_windows, window_status, windows_cover
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +53,10 @@ SETTING_FOCUS_ALLOW = "focus_allow"
 SETTING_BREAKS_ENABLED = "breaks_enabled"
 SETTING_PROFILE = "profile"                     # the active profile's name (absent: the normal policy)
 SETTING_FOCUS_SKIP_UNTIL = "focus_skip_until"  # the scheduled focus window that was ended by hand ends then
+# the sign-in hours set from Home Assistant, written as in config.yaml (absent: config.yaml's)
+SETTING_SIGN_IN_HOURS = "sign_in_hours"
+MAX_SIGN_IN_HOURS_LENGTH = 500   # (as JSON) more is no sign-in hours anybody writes
+SIGN_OUT_ACTION = "logoff"       # what the end of the sign-in hours does, whatever the user's action
 
 ENFORCE_REPEAT_SECONDS = 30.0  # minimum spacing between repeated enforcement actions
 MAX_TICK_GAP_SECONDS = 120.0   # a longer hole between ticks (sleep, hibernate, stale state) is not screen time
@@ -177,6 +184,11 @@ class TimeStatus:
     focus_pauses_limit: bool = False
     earned_seconds: int = 0
     limiting_factor: Optional[str] = None       # daily | weekly | hours | bedtime | manual
+    # -- sign-in hours (their end counts as the end of the allowed hours: factor "hours") ----
+    has_sign_in_hours: bool = False             # today has sign-in hours
+    in_sign_in_hours: bool = True
+    sign_in_remaining_seconds: Optional[float] = None
+    sign_out_due: bool = False                  # outside them: enforcement signs out (SIGN_OUT_ACTION)
 
     @property
     def remaining_minutes(self) -> Optional[float]:
@@ -229,6 +241,12 @@ def wall_seconds_ahead(now: datetime, minutes: Optional[float]) -> Optional[floa
     if ahead < 0:   # now is in the repeated hour of a fall-back night: the end is its second occurrence
         ahead = end.replace(fold=1).timestamp() - now_ts
     return max(0.0, ahead)
+
+
+def enforcement_action(policy: UserPolicy, st: "TimeStatus") -> str:
+    """What happens to a user who is out of time once the grace period is over: the user's
+    ``action`` (logoff, lock, shutdown) - but outside the sign-in hours the user is signed out."""
+    return SIGN_OUT_ACTION if st.sign_out_due else policy.action
 
 
 def _unlimited(minutes: Optional[float]) -> float:
@@ -300,6 +318,9 @@ class TimeKeeper:
         # Without one the moment of the last tick is taken.
         self.clock: Optional[Callable[[], datetime]] = None
         self._last_now: Optional[datetime] = None
+        # the sign-in hours set from Home Assistant, as read (JSON text -> windows, spans)
+        self._sign_in_parsed: dict[str, tuple[dict[int, list], dict[int, Optional[tuple[int, int]]]]] = {}
+        self._sign_in_unreadable: set[str] = set()   # (user, value) said once: not on every tick
         stored = store.get_setting(Store.GLOBAL, SETTING_GLOBAL_ENABLED)
         self.global_enabled: bool = bool(cfg.enabled if stored is None else stored)
 
@@ -442,12 +463,16 @@ class TimeKeeper:
             return True
         if new.rollover_max_minutes > old.rollover_max_minutes:
             return True
+        # (sign-in hours set from Home Assistant stay whatever the profile: none to loosen then)
+        own_sign_in = self.sign_in_override(user) is None
         for offset in range(7):
             d = day + timedelta(days=offset)
             wd = d.weekday()
             if _unlimited(new.daily_limits.get(wd)) > _unlimited(old.daily_limits.get(wd)):
                 return True
             if not windows_cover(old.allowed_windows.get(wd, []), new.allowed_windows.get(wd, [])):
+                return True
+            if own_sign_in and not windows_cover(old.sign_in_windows.get(wd, []), new.sign_in_windows.get(wd, [])):
                 return True
             if not windows_cover(bedtime_windows(old, d, 0, 0), bedtime_windows(new, d, 0, 0)):
                 return True
@@ -698,6 +723,117 @@ class TimeKeeper:
                 current_values = [policy.daily_limits.get(wd) for wd in weekdays]
         wanted = math.inf if int(minutes) < 0 else int(minutes)   # NO_LIMIT
         return any(wanted > _unlimited(current) for current in current_values)
+
+    # -- sign-in hours ------------------------------------------------------------------
+    # The hours a user may be signed in at all: outside them signing in is blocked, and at their
+    # end the user is warned and signed out, whatever the user's ``action`` (which may only
+    # lock).  config.yaml's ``sign_in_hours``, or what Home Assistant set (the same syntax,
+    # stored as SETTING_SIGN_IN_HOURS; it replaces config.yaml's until it is dropped).
+    def _parsed_sign_in(self, value: object) -> tuple[dict[int, list], dict[int, Optional[tuple[int, int]]]]:
+        key = json.dumps(value, sort_keys=True)
+        parsed = self._sign_in_parsed.get(key)
+        if parsed is None:
+            parsed = parse_sign_in_hours(value)
+            if len(self._sign_in_parsed) >= 4 * MAX_AUTO_POLICIES:
+                self._sign_in_parsed.clear()
+            self._sign_in_parsed[key] = parsed
+        return parsed
+
+    def sign_in_override(self, user: str) -> Optional[object]:
+        """The sign-in hours set from Home Assistant, as written (None: config.yaml's apply).
+        One that cannot be read (a database edited by hand) is ignored - config.yaml's apply."""
+        value = self.store.get_setting(user, SETTING_SIGN_IN_HOURS)
+        if value is None:
+            return None
+        try:
+            self._parsed_sign_in(value)
+        except (ValueError, TypeError):
+            said = f"{user.lower()}\n{value!r}"
+            if said not in self._sign_in_unreadable:
+                if len(self._sign_in_unreadable) >= MAX_AUTO_POLICIES:
+                    self._sign_in_unreadable.clear()
+                self._sign_in_unreadable.add(said)
+                log.warning("the sign-in hours of %s set from Home Assistant cannot be read (%r); "
+                            "config.yaml's apply", user, value)
+            return None
+        return value
+
+    def _sign_in(self, user: str, policy: Optional[UserPolicy]
+                 ) -> tuple[dict[int, list], dict[int, Optional[tuple[int, int]]]]:
+        override = self.sign_in_override(user)
+        if override is not None:
+            return self._parsed_sign_in(override)
+        if policy is None or policy.unlimited:
+            return {i: [] for i in range(7)}, {i: None for i in range(7)}
+        return policy.sign_in_windows, policy.sign_in_spans
+
+    def sign_in_windows(self, user: str, policy: Optional[UserPolicy] = None) -> dict[int, list]:
+        """The windows of the sign-in hours in force, per day of the week (``[]``: none that day).
+        ``policy``: the user's policy in force (default: looked up)."""
+        return self._sign_in(user, policy if policy is not None else self.policy_for(user, create=False))[0]
+
+    def sign_in_span(self, user: str, weekday: int, policy: Optional[UserPolicy] = None) -> Optional[tuple[int, int]]:
+        """``weekday``'s sign-in hours as a start and an end (minutes; an end before the start
+        is after midnight, 0 is midnight); None: no sign-in hours that day."""
+        return self._sign_in(user, policy if policy is not None else self.policy_for(user, create=False))[1].get(weekday)
+
+    def allowed_windows(self, user: str, weekday: int, policy: Optional[UserPolicy] = None) -> list[Window]:
+        """``weekday``'s windows the user may use the PC in by the hours: the allowed hours and
+        the sign-in hours together (``[]``: no restriction, ``[(0, 0)]``: none)."""
+        policy = policy if policy is not None else self.policy_for(user, create=False)
+        if policy is None or policy.unlimited:
+            return []
+        return intersect_windows(policy.allowed_windows.get(weekday, []),
+                                 self.sign_in_windows(user, policy).get(weekday, []))
+
+    def _sign_in_after(self, user: str, hours: Optional[object]) -> dict[int, list]:
+        """The sign-in windows ``set_sign_in_hours(user, hours)`` would put in force."""
+        if hours is None:
+            policy = self.policy_for(user, create=False)
+            if policy is None or policy.unlimited:
+                return {i: [] for i in range(7)}
+            return policy.sign_in_windows
+        return self._parsed_sign_in(hours)[0]
+
+    def check_sign_in_hours(self, hours: Optional[object]) -> None:
+        """``ValueError`` when ``hours`` are no sign-in hours :meth:`set_sign_in_hours` takes."""
+        if hours is None:
+            return
+        try:
+            text = json.dumps(hours)
+        except (TypeError, ValueError):
+            raise ValueError(f"sign-in hours must be written like 07:00-20:00 (got {hours!r})") from None
+        if len(text) > MAX_SIGN_IN_HOURS_LENGTH:
+            raise ValueError("the sign-in hours are too long")
+        try:
+            self._parsed_sign_in(hours)
+        except TypeError:   # (keys of different kinds, say)
+            raise ValueError(f"sign-in hours must be written like 07:00-20:00 (got {hours!r})") from None
+
+    def is_loosening_sign_in(self, user: str, hours: Optional[object]) -> bool:
+        """Would ``set_sign_in_hours(user, hours)`` let the user be signed in at a time of
+        some day of the week that is closed now?  (Callers gate that behind the parent PIN.)
+        Sign-in hours that cannot be read count as loosening."""
+        try:
+            after = self._sign_in_after(user, hours)
+        except (ValueError, TypeError):
+            return True
+        before = self.sign_in_windows(user)
+        return any(not windows_cover(before.get(d, []), after.get(d, [])) for d in range(7))
+
+    def set_sign_in_hours(self, user: str, hours: Optional[object]) -> None:
+        """Set the sign-in hours from Home Assistant: written as in config.yaml (``"07:00-20:00"``,
+        ``"all"`` for none, or ``{weekdays: ..., weekend: ...}``); they replace config.yaml's.
+        ``None`` drops them: config.yaml's apply again.  ``ValueError`` when they cannot be read."""
+        self.check_sign_in_hours(hours)
+        loosens = self.is_loosening_sign_in(user, hours)
+        if hours is None:
+            self.store.delete_setting(user, SETTING_SIGN_IN_HOURS)
+        else:
+            self.store.set_setting(user, SETTING_SIGN_IN_HOURS, hours)
+        self.store.log_event(user, "sign_in_hours", "config.yaml's" if hours is None else json.dumps(hours))
+        if loosens:
+            self._reset_after_grant(user)
 
     # -- bedtime ------------------------------------------------------------------
     def local_bedtime_extension_minutes(self, user: str, night: date) -> int:
@@ -1130,6 +1266,12 @@ class TimeKeeper:
         minute = now.hour * 60 + now.minute + now.second / 60
         in_window, win_remaining_min = window_status(minute, windows, next_windows)
         win_remaining = wall_seconds_ahead(now, win_remaining_min)   # real seconds, also on a DST night
+        # sign-in hours (their end signs out: sign_out_due) ----------------------------------
+        sign_windows = self.sign_in_windows(key, policy)
+        sign_today = sign_windows.get(weekday, [])
+        in_sign, sign_remaining_min = window_status(minute, sign_today, sign_windows.get((weekday + 1) % 7, []))
+        sign_remaining = wall_seconds_ahead(now, sign_remaining_min)
+        outside_sign_in = bool(sign_today) and not in_sign
         # bedtime ------------------------------------------------------------------------
         ext_manual, ext_auto, ext_total = self._bedtime_ext(key, policy, day)
         bed_windows = bedtime_windows(policy, day, ext_total, self._bedtime_ext(key, policy, day - timedelta(days=1))[2])
@@ -1157,7 +1299,7 @@ class TimeKeeper:
         factor: Optional[str] = None
         if manual:
             factor = "manual"
-        elif bool(windows) and not in_window:
+        elif (bool(windows) and not in_window) or outside_sign_in:
             factor = "hours"
         elif policy.has_bedtime and not in_bed:
             factor = "bedtime"
@@ -1166,7 +1308,7 @@ class TimeKeeper:
         elif not focus_pauses and weekly_remaining is not None and weekly_remaining <= 0:
             factor = "weekly"
         out_of_time = factor is not None
-        candidates = [v for v in (win_remaining, bed_remaining) if v is not None]
+        candidates = [v for v in (win_remaining, sign_remaining, bed_remaining) if v is not None]
         if not focus_pauses:
             candidates += [v for v in (remaining, weekly_remaining) if v is not None]
         effective = min(candidates) if candidates else None
@@ -1175,7 +1317,10 @@ class TimeKeeper:
         return TimeStatus(
             user=key, managed=True, enforcing=enforcing, limit_enabled=limit_on,
             used_seconds=totals.active, limit_minutes=limit, bonus_seconds=bonus, remaining_seconds=remaining,
-            in_window=in_window, window_remaining_seconds=win_remaining, effective_remaining_seconds=effective,
+            # (the sign-in hours are allowed hours to the user and the dashboards: within both)
+            in_window=in_window and not outside_sign_in,
+            window_remaining_seconds=min((v for v in (win_remaining, sign_remaining) if v is not None), default=None),
+            effective_remaining_seconds=effective,
             out_of_time=out_of_time, manually_blocked=manual,
             grace_active=bool(rt and rt.grace_started is not None),
             grace_ends_at=(rt.grace_started + policy.grace_seconds) if rt and rt.grace_started is not None else None,
@@ -1192,6 +1337,8 @@ class TimeKeeper:
             focus_active=focus_active, focus_until=focus_until, focus_source=focus_source,
             focus_pauses_limit=focus_pauses, earned_seconds=self.earned_seconds(key, day),
             limiting_factor=factor,
+            has_sign_in_hours=bool(sign_today), in_sign_in_hours=in_sign, sign_in_remaining_seconds=sign_remaining,
+            sign_out_due=outside_sign_in,
         )
 
     # -- the tick ------------------------------------------------------------
@@ -1308,8 +1455,11 @@ class TimeKeeper:
             if eff - age > 0:
                 return replace(last, effective_remaining_seconds=eff - age)
             factor = self._factor_for(last, eff)
+            # the end of the sign-in hours signs out, also when that is reckoned from the last status
+            sign_out = last.sign_out_due or (last.sign_in_remaining_seconds is not None
+                                             and last.sign_in_remaining_seconds <= eff)
             return replace(last, effective_remaining_seconds=0.0, out_of_time=True, limiting_factor=factor,
-                           block_desired=bool(last.enforcing and policy.block_login))
+                           block_desired=bool(last.enforcing and policy.block_login), sign_out_due=sign_out)
         out = rt.status_failures >= STATUS_FAILURES_OUT_OF_TIME
         enforcing = self.global_enabled
         try:
@@ -1413,7 +1563,9 @@ class TimeKeeper:
                     rt.last_enforced = now_ts
                     # A locked session stays logged in, so "lock" is repeated for as long as
                     # the user is out of time: the event was logged once, re-lock silently.
-                    actions.append(self._enforcement(policy, user, logged_in, st, record=policy.action != "lock"))
+                    # (A user locked for the day's limit is signed out once the sign-in hours end.)
+                    actions.append(self._enforcement(policy, user, logged_in, st,
+                                                     record=enforcement_action(policy, st) != "lock"))
             elif rt.grace_started is None:
                 rt.grace_started = now_ts
                 actions.append(
@@ -1496,15 +1648,17 @@ class TimeKeeper:
             why = text("grace_why_error")
         else:
             why = text("grace_why_hours")
-        return text("grace_" + policy.action, why=why, seconds=policy.grace_seconds)
+        return text("grace_" + enforcement_action(policy, st), why=why, seconds=policy.grace_seconds)
 
     def _enforcement(self, policy: UserPolicy, user: str, sessions: list[int], st: TimeStatus,
                      record: bool = True) -> Action:
+        action = enforcement_action(policy, st)
         if record:
-            self.store.log_event(user, policy.action,
-                                 f"used={int(st.used_seconds)}s limit={st.limit_minutes} reason={st.limiting_factor}")
+            self.store.log_event(user, action,
+                                 f"used={int(st.used_seconds)}s limit={st.limit_minutes} reason={st.limiting_factor}"
+                                 + (" (sign-in hours)" if st.sign_out_due else ""))
         title = self._grace_title(st)
-        return Action(policy.action, user, sessions, title=title, message=self.messages("time_over"),
+        return Action(action, user, sessions, title=title, message=self.messages("time_over"),
                       level="critical", reason=st.limiting_factor or "")
 
     def reset_runtime(self, user: str) -> None:

@@ -124,7 +124,7 @@ off):
 | Reason | What was seen |
 |---|---|
 | `agent_silent` | the agent is running but has not reported for `agent.watchdog_seconds` (hung or suspended); it is terminated and started again |
-| `agent_killed` | the agent exited more than twice within ten minutes while the session stayed active |
+| `agent_killed` | the agent exited more than twice within ten minutes while the session stayed active - not when it said that Windows is ending the session (a sign-out, also a scheduled one, or a shutdown): then no new agent is started there either, for five minutes at most |
 | `report_rejected` | a report with a field of the wrong type or a number that is not finite - the real agent never sends one |
 | `clock_changed` | wall clock and monotonic clock moved apart by more than a minute between two ticks (a long hole is sleep and is not flagged) |
 | `time_zone_changed` | the PC's UTC offset changed and it was not the same zone switching to or from daylight-saving time (remembered across restarts) |

@@ -191,8 +191,8 @@ time_limits:
 
   # Profiles: sets of overrides to switch between from Home Assistant (the "profile"
   # select of each user, or the pcmole.set_profile action). A profile may set
-  # daily_limit_minutes, weekly_limit_minutes, allowed_hours, bedtime, wake_time and
-  # rollover_max_minutes; what it does not name stays as in the user's block. A
+  # daily_limit_minutes, weekly_limit_minutes, allowed_hours, sign_in_hours, bedtime, wake_time
+  # and rollover_max_minutes; what it does not name stays as in the user's block. A
   # user block can have its own `profiles:`; an entry of the same name replaces the
   # shared one. "normal" is the name for no profile.
   # profiles:
@@ -229,6 +229,11 @@ time_limits:
       allowed_hours:
         all: 07:00-20:00         # only allowed to be logged in in this window
         weekend: 08:00-21:00
+      # sign_in_hours: 07:00-21:00 # signed in only in this window: signing in is blocked outside it,
+      #                          # and at its end the user is warned and signed out, whatever
+      #                          # `action` says (allowed_hours apply `action`, which may only lock).
+      #                          # Per day like allowed_hours; changeable from HA (sign-in from /
+      #                          # sign-out at), which pcmole.clear_overrides undoes.
       bedtime:                   # separate from allowed hours: extendable from HA,
         weekdays: "20:30"        # auto-extended while a parent is home
         weekend: "21:30"

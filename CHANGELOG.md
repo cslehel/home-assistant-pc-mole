@@ -4,7 +4,100 @@ All notable changes to this project are listed here. Versions follow
 [semantic versioning](https://semver.org/). The release workflow publishes the
 section of the version being tagged as the release notes.
 
-## [Unreleased]
+## [0.9.0] - 2026-12-13
+
+Sign-in hours: a start and an end per child, outside which signing in is blocked and at whose end
+the child is warned and signed out - in place of a scheduled task that signs everybody out at a
+fixed time. A sign-out is no longer taken for tampering, and the user simulator tests the sign-in
+hours on a real PC.
+
+### Install
+
+- **Standalone Windows version:** update from the *PC Mole update* entity in
+  Home Assistant - or download `pcmole-0.9.0-windows-x64.zip` below, right-click it,
+  choose **Properties**, tick **Unblock**, extract it and run **install.cmd**. Details:
+  [installation guide](https://github.com/cslehel/home-assistant-pc-mole/blob/main/docs/INSTALL.md).
+- **Home Assistant:** update the integration and restart Home Assistant: the *sign-in from* and
+  *sign-out at* entities (the new `time` platform) and the `pcmole.set_sign_in_hours` action are
+  in the integration. The PC and the integration can be updated in either order.
+- **Sign-in hours** are set per child in `config.yaml` (`sign_in_hours: 07:00-20:00`, see
+  [Sign-in hours](https://github.com/cslehel/home-assistant-pc-mole/blob/main/docs/HOMEASSISTANT.md#sign-in-hours));
+  a scheduled task that signs everybody out can then go, unless it is meant for the parents'
+  accounts too: PC Mole never signs out an unlimited account.
+
+### Added
+
+- **Sign-in hours.** `sign_in_hours: 07:00-20:00` in a limited user's block (per day like
+  `allowed_hours`, and in profiles): signing in is blocked outside them, and at their end the user
+  is warned and **signed out** - also when the user's `action` only locks, and also when the day's
+  limit locked the user earlier. It replaces a scheduled task that signs everybody out at a fixed
+  time, with warnings first, a login block until the next start, and nothing for unlimited
+  accounts. The child sees them as allowed hours (tray, warnings, *My time*).
+- **Sign-in hours from Home Assistant.** Two `time` entities per limited user, **sign-in from** and
+  **sign-out at** (today's start and end): setting one makes the two the sign-in hours of every
+  day, in place of `config.yaml`'s, until `pcmole.clear_overrides`. The action
+  `pcmole.set_sign_in_hours` (`start`, `end`; neither: `config.yaml`'s) and the JSON command
+  `set_sign_in_hours` (`hours`, written as in `config.yaml`) do the same. Wider hours need the
+  parent PIN. The integration now sets up the `time` platform.
+- **The user simulator tests the sign-in hours** (`tools/usersim`, 1.2.0). The scenario
+  `sign_in_hours` closes signing in today a few minutes ahead for a few minutes (only narrower
+  hours: no PIN) and expects a warning, then a sign-out - not a lock, whatever the user's
+  `action`. The sign-out ends the simulator: as Windows ends the session it records how and puts
+  the hours back; what fails then is done at its next start with a token (or
+  `sign_in_hours_finish pin=`), with what PC Mole's event log says (`sign_in_hours_result`).
+  Signing in is open again after the closed minutes in any case.
+
+### Tests
+
+- `tests/test_sign_in_hours.py` and `tests_ha/test_sign_in_hours.py`: the sign-in hours, from
+  `config.yaml` to the sign-out, the entities, the commands and the action. The scenario
+  `sign_in_hours` runs against the service on a simulated PC (`tests/test_usersim_scenarios.py`).
+
+### Fixed
+
+- **A sign-out is no tampering.** When Windows ended a session - a sign-out a scheduled task
+  started, or a shutdown - its agent went with it, the service took that for an agent that was
+  killed, flagged tampering ("the agent in session 1 exited 3 times in 10 minutes") and kept
+  starting new agents into the session while it was signing out (found with Hydra Multi-Seat,
+  where both seats then stayed on "Signing out" for minutes). The agent now tells the service that
+  its session ends; the service neither
+  counts that end nor starts a new agent there while the session goes (five minutes at most; a
+  cancelled sign-out is said too, and a new logon under the same session number gets its agent at
+  once). `agent.required` is not affected.
+- **The event log says who drove the user simulator.** A request the relay passed on to a
+  simulator was logged as `usersim` without `origin`; it now names the token and the address, like
+  a command.
+- **The user simulator (`tools/usersim`, 1.1.3), after its first runs on a real PC with 0.8.0 and
+  Hydra Multi-Seat:**
+  - `focus` allows the simulator itself in the focus period it starts: focus mode closed the
+    simulator's own window when it came to the front between the steps, and the run was lost.
+    Where a parent PIN is set, that needs `pin=`; without it, focus mode starts as before and a
+    note says so.
+  - `multiseat` tells the first seat by the station "Console": Hydra answers the console's session
+    per seat, so a further seat was called the first. When the program it starts does not come
+    to the front, the check is a `skip` that says what kept it, and "the same user at two seats"
+    is said only when it is so.
+  - A program that cannot be brought to the front says what kept it (`why_not_focused`), not only
+    when that window runs as administrator.
+  - Ids go on across runs, as the timeline does: `measure` took the close of an earlier run's
+    program for its own.
+  - `blocked_site hold_shift=true` holds Shift from before the page opens (in Firefox, whose
+    Troubleshoot Mode Shift would open, once its window is there): PC Mole had closed the tab
+    before Shift went down, and the scenario passed without testing Shift. It now checks that
+    Shift was down before PC Mole acted (`skip` otherwise) and that PC Mole closed the browser or
+    locked the seat instead of sending Ctrl+W. The page is the one the window showed first, not
+    the one it shows after the close; a lock ends the wait too.
+  - `classify` judges a program only while PC Mole still sees it in front (`skip` when a window
+    nobody asked for took the front), and records a check for a website and for a browser that
+    is not installed.
+  - `delta_push` is a `skip`, not a failure, when its program never came to the front.
+  - `presence` skips "passive while sound plays" on a muted seat.
+  - `activity` no longer makes a second input in the same moment as its first, which Windows
+    did not tell apart: every scenario began with "Windows refused the input".
+  - A Ctrl+W that PC Mole sends again, after one that did not close the tab, is no longer taken
+    for somebody using the PC.
+  - A request it refuses (no token) has its body read first: on Windows the client got a reset
+    connection instead of the 401 now and then (and a test failed one run in five).
 
 ## [0.8.0] - 2026-12-12
 

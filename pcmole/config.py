@@ -50,7 +50,7 @@ USER_KEYS = frozenset({
     "warn_at_minutes", "action", "grace_seconds", "count_idle", "idle_threshold_minutes", "idle_threshold_seconds",
     "count_away", "count_passive", "count_locked", "block_login", "weekly_limit_minutes", "weekly_limit",
     "rollover_max_minutes", "rollover", "bedtime", "wake_time", "wake", "bedtime_parent_extension_minutes",
-    "rules", "focus", "breaks", "rewards", "profiles", "profile_schedule"})
+    "rules", "focus", "breaks", "rewards", "profiles", "profile_schedule", "sign_in_hours"})
 RULE_KEYS = frozenset({
     "name", "apps", "app", "sites", "site", "domains", "categories", "category", "daily_limit_minutes", "daily_limit",
     "weekly_limit_minutes", "weekly_limit", "allowed_hours", "blocked", "block", "warn_at_minutes", "action", "message",
@@ -210,6 +210,32 @@ def by_day_windows(value: Any, empty_is_open: bool = True) -> dict[int, list]:
             current = []
         result[nxt] = sorted(set(current) | set(spill))
     return result
+
+
+def window_span(spec: Any) -> Optional[tuple[int, int]]:
+    """One day's windows as a start and an end, as written: ``"07:00-20:00"`` -> ``(420, 1200)``,
+    ``"16:00-01:00"`` -> ``(960, 60)`` (the end after midnight), ``"07:00-24:00"`` -> ``(420, 0)``
+    (0 is midnight).  Several windows give the first start and the last end.  None: no
+    restriction (nothing, ``all``, the whole day); ``never`` is ``(0, 0)``."""
+    own, spill = parse_windows_split(spec)
+    if not own:
+        return None
+    if own == [(0, 0)]:
+        return 0, 0
+    start, end = own[0][0], max(e for _, e in own)
+    if end >= 1440:
+        end = max((e for _, e in spill), default=0)
+    if (start, end) == (0, 0):
+        return None
+    return start, end
+
+
+def parse_sign_in_hours(value: Any) -> tuple[dict[int, list], dict[int, Optional[tuple[int, int]]]]:
+    """``sign_in_hours`` as written (``"07:00-20:00"``, or per day ``{weekdays: ..., weekend: ...}``)
+    -> (windows per day, the start and end per day): ``ValueError`` when it cannot be read."""
+    if value is not None and not isinstance(value, (str, list, tuple, dict)):
+        raise ValueError(f"sign-in hours must be written like 07:00-20:00 (got {value!r})")
+    return by_day_windows(value), by_day(value, window_span, None)
 
 
 def _parse_minutes(raw: Any) -> Optional[int]:
@@ -523,6 +549,12 @@ class UserPolicy:
     bedtime: dict[int, Optional[int]] = field(default_factory=lambda: {i: None for i in range(7)})     # minute of day
     wake_time: dict[int, int] = field(default_factory=lambda: {i: 0 for i in range(7)})
     bedtime_parent_extension_minutes: int = 0   # auto-extend bedtime while a parent is home
+    # sign-in hours: outside them the user cannot sign in, and is signed out at their end
+    # whatever ``action`` says (allowed hours apply ``action``, which may only lock) ----------
+    sign_in_windows: dict[int, list] = field(default_factory=lambda: {i: [] for i in range(7)})
+    # each day's first start and last end, as written (minutes; an end before the start is
+    # after midnight, 0 is midnight); None: no sign-in hours that day
+    sign_in_spans: dict[int, Optional[tuple[int, int]]] = field(default_factory=lambda: {i: None for i in range(7)})
     # per-app / per-site rules, focus mode, breaks, rewards ------------------
     rules: list[AppRule] = field(default_factory=list)
     focus: FocusConfig = field(default_factory=FocusConfig)
@@ -551,6 +583,10 @@ class UserPolicy:
         return any(v is not None for v in self.bedtime.values())
 
     @property
+    def has_sign_in_hours(self) -> bool:
+        return any(self.sign_in_windows.values())
+
+    @property
     def has_restrictions(self) -> bool:
         if self.unlimited:
             return False
@@ -559,6 +595,7 @@ class UserPolicy:
             or any(self.allowed_windows.values())
             or self.weekly_limit_minutes is not None
             or self.has_bedtime
+            or self.has_sign_in_hours
         )
 
     def counts_away(self) -> bool:
@@ -642,7 +679,7 @@ def parse_offline_codes(raw: Any) -> OfflineCodesConfig:
 PROFILE_KEYS = {
     "daily_limit_minutes": ("daily_limit",), "weekly_limit_minutes": ("weekly_limit",),
     "allowed_hours": ("allowed_windows",), "bedtime": (), "wake_time": ("wake",),
-    "rollover_max_minutes": ("rollover",),
+    "rollover_max_minutes": ("rollover",), "sign_in_hours": (),
 }
 NORMAL_PROFILE = "normal"   # reserved: "no profile"
 _PROFILE_NAME = re.compile(r"^[a-z0-9_-]{1,32}$")
@@ -1999,6 +2036,13 @@ def parse_user_policy(item: dict[str, Any], defaults: dict[str, Any], shared: Op
         policy.allowed_windows = by_day_windows(hours_raw)
     except ValueError as exc:
         raise ConfigError(f"user {name!r}: {exc}") from None
+    try:
+        policy.sign_in_windows, policy.sign_in_spans = parse_sign_in_hours(merged.get("sign_in_hours"))
+    except ValueError as exc:
+        raise ConfigError(f"user {name!r}: sign_in_hours: {exc}") from None
+    if policy.unlimited and policy.has_sign_in_hours and _with_profiles:
+        log.warning("user %r is unlimited: its sign_in_hours are not applied (only a limited user is "
+                    "signed out and kept from signing in)", name)
     policy.warn_at_minutes = _parse_warn(merged.get("warn_at_minutes"), [15, 5, 1])
     policy.action = str(merged.get("action", "logoff")).lower()
     if policy.action not in ("logoff", "lock", "shutdown"):

@@ -177,6 +177,195 @@ def test_input_as_pcmole_closes_a_window_is_not_taken_for_a_person(tmp_path):
     log.close()
 
 
+def test_ctrl_w_that_pcmole_sends_again_is_not_taken_for_a_person():
+    """ALIEN-17-R4, PC Mole 0.8.0: the first Ctrl+W left the tab open, the one PC Mole sent again closed it 6 s
+    later - and the first was reported as somebody using the PC."""
+    log = usersim.EventLog(None)
+    now = time.time()
+    run = usersim.ScenarioRun(type("Sim", (), {"events": log})(), "s1", "blocked_site", {})
+    run.started = now - 30
+    seq0 = log.seq
+    log.add("human_input", count=2, first_t=now - 20, last_t=now - 19)    # somebody, before PC Mole began
+    log.add("human_input", count=1, first_t=now - 6.0, last_t=now - 6.0)  # the first Ctrl+W: nothing closed
+    log.add("human_input", count=1, first_t=now - 0.3, last_t=now - 0.3)  # the second one ...
+    log.add("title_changed", id="b1", name="chrome.exe", new="WhatsApp - Google Chrome", page_changed=True)  # ... closed it
+    run.data["pcmole_events"] = [{"ts": now - 6.1, "kind": "app_close", "detail": "chrome.exe (tab) rule=tiktok"},
+                                 {"ts": now - 7.0, "kind": "usersim", "detail": "POST /scenario blocked_site"}]
+    humans = usersim.Simulator._humans_besides_pcmole(type("Sim", (), {"events": log})(), seq0, run)
+    assert [e["count"] for e in humans] == [2]
+    assert sum("Ctrl+W" in n for n in run.notes) == 2 and any("'chrome.exe'" in n for n in run.notes)
+    # a scenario that did not read PC Mole's event log: it is read now, for this user
+    del run.data["pcmole_events"]
+    asked = []
+
+    class Pcmole:
+        def request(self, method, path):
+            asked.append(path)
+            return 200, [{"ts": now - 6.1, "kind": "app_close", "detail": "chrome.exe (tab) rule=tiktok"}]
+
+    sim = type("Sim", (), {"events": log, "pcmole": Pcmole(), "me": lambda self: ("kevin", {}, None)})()
+    assert [e["count"] for e in usersim.Simulator._humans_besides_pcmole(sim, seq0, run)] == [2]
+    assert len(asked) == 1 and "user=kevin" in asked[0]
+
+
+def test_when_input_may_be_pcmoles_own():
+    closes = [{"ts": 100.0, "detail": "chrome.exe (tab) rule=tiktok"}, {"ts": "soon"}, {"ts": True}, {}]
+    assert usersim.pcmole_close_spans(closes, [90.0, 106.0, 120.0]) == [(99.0, 107.0, "chrome.exe")]
+    assert usersim.pcmole_close_spans([{"ts": 100.0}], []) == [(99.0, 100.0 + usersim.PCMOLE_CLOSE_TRIES_S + 1.0,
+                                                                "a window")]
+    assert usersim._in_spans({"t": 5.0, "first_t": 99.5, "last_t": 106.5}, [(99.0, 107.0, "x")]) == (99.0, 107.0, "x")
+    assert usersim._in_spans({"t": 5.0, "first_t": 98.0, "last_t": 100.0}, [(99.0, 107.0, "x")]) is None
+    assert usersim._in_spans({"t": 100.0}, [(99.0, 107.0, "x")]) is not None   # without first_t / last_t
+
+
+class _Jiggler:
+    """What "activity" and its loop use of the simulator."""
+
+    def __init__(self):
+        self.stop_event, self._jiggle_wake = threading.Event(), threading.Event()
+        self.jiggle, self.input_ok, self._nudged_at = None, None, float("-inf")
+        self.events = usersim.EventLog(None)
+        self.nudges: list = []
+
+    def _nudge(self, style="mouse"):
+        self.nudges.append(time.monotonic())
+        return True
+
+    def _input_refused(self):
+        return "refused"
+
+
+def test_activity_makes_no_second_input_at_once():
+    """ALIEN-17-R4: "activity" made an input and woke its loop, which made another in the same tick of Windows'
+    clock: the last-input time stayed as it was, and every scenario began with "Windows refused the input"."""
+    assert usersim.jiggle_wait(float("-inf"), 5.0, 100.0) <= 0
+    assert usersim.jiggle_wait(100.0, 5.0, 101.0) == pytest.approx(4.0)
+    assert usersim.jiggle_wait(100.0, 5.0, 105.0) == 0
+    sim = _Jiggler()
+    loop = threading.Thread(target=usersim.Simulator._jiggle_loop, args=(sim,), daemon=True)
+    loop.start()
+    try:
+        assert usersim.Simulator.act_activity(sim, {"mode": "active", "every": 1.0})["input_ok"] is True
+        time.sleep(0.5)
+        assert len(sim.nudges) == 1                     # the action's own: the loop waits its turn
+        time.sleep(1.0)
+        assert len(sim.nudges) == 2 and sim.nudges[1] - sim.nudges[0] >= 0.95
+        assert sim.events.query(0, {"kind": "input"}) == []    # never "refused", then "taken" again
+        usersim.Simulator.act_activity(sim, {"mode": "off"})
+        time.sleep(0.3)
+        count = len(sim.nudges)
+        time.sleep(1.2)
+        assert len(sim.nudges) == count                 # off: no input at all
+    finally:
+        sim.stop_event.set()
+        sim._jiggle_wake.set()
+        loop.join(5)
+
+
+def test_ids_go_on_across_runs(tmp_path):
+    """ALIEN-17-R4: the timeline goes on across runs, but ids began at 1 again - measure took the close of an
+    earlier run's f4 for that of its own f4 ("closed after 2.8 s" of a program that stayed 185 s)."""
+    events = [{"id": "f4"}, {"scenario": "s12"}, {"id": "b3"}, {"id": "x"}, {"id": "f²"}, {"id": 7}, {}, {"id": "f04x"}]
+    assert usersim.highest_id(events) == 12
+    assert usersim.highest_id([]) == 0
+    path = str(tmp_path / "events.jsonl")
+    log = usersim.EventLog(path)
+    log.add("launched", id="f4", name="usersim-probe.exe")
+    log.add("scenario_start", scenario="s5", name="smoke")
+    log.close()
+    again = usersim.EventLog(path)
+    assert usersim.highest_id(again.query(0)) == 5    # the next run's first id is f6
+    again.close()
+
+
+def test_why_a_program_did_not_get_the_front(monkeypatch):
+    """ALIEN-17-R4, Hydra's second seat: the Alienware on-screen display kept the front without running as
+    administrator, and why_not_focused said nothing."""
+    monkeypatch.setattr(usersim, "focus_window", lambda hwnd: False)
+    monkeypatch.setattr(usersim, "front_blocker", lambda: None)
+    monkeypatch.setattr(usersim, "foreground_window", lambda: 590998)
+    monkeypatch.setattr(usersim, "window_info", lambda hwnd: {"hwnd": hwnd, "exe": "AlienwareOn-ScreenDisplay.exe",
+                                                              "title": ""})
+    result = usersim.focus_result(132286)
+    assert result["focused"] is False and "AlienwareOn-ScreenDisplay.exe (no title) in front" in result["why_not_focused"]
+    monkeypatch.setattr(usersim, "window_info", lambda hwnd: {"hwnd": 0})
+    assert usersim.focus_result(132286)["why_not_focused"] == "no window is in front"
+    monkeypatch.setattr(usersim, "front_blocker", lambda: "runs as administrator")
+    assert usersim.focus_result(1) == {"focused": False, "why_not_focused": "runs as administrator"}
+    monkeypatch.setattr(usersim, "focus_window", lambda hwnd: True)
+    assert usersim.focus_result(1) == {"focused": True}
+
+
+def test_a_silent_seat():
+    assert usersim.seat_silent({"muted": True, "volume": 40}) == "this seat is muted"
+    assert usersim.seat_silent({"muted": False, "volume": 0}) == "this seat's volume is 0"
+    for heard in ({"muted": False, "volume": 5}, {}, None, {"muted": None, "volume": None}, {"volume": False}):
+        assert usersim.seat_silent(heard) is None, heard
+
+
+class _Browsing:
+    """A seat whose browser does not open: what blocked_site does before it opens the page."""
+
+    def __init__(self):
+        self.events = usersim.EventLog(None)
+        self.calls: list = []
+
+    def me(self):
+        return "kevin", {}, None
+
+    def do(self, name, params):
+        self.calls.append(name)
+        return {"ok": False, "error": "not installed here"} if name == "open_url" else {"ok": True}
+
+
+@pytest.mark.parametrize("browser, before", [("chrome", True), ("edge", True), ("firefox", False),
+                                             (r"C:\Program Files\Mozilla Firefox\firefox.exe", False)])
+def test_shift_goes_down_before_the_page_opens(browser, before):
+    """ALIEN-17-R4: PC Mole closed the page 0.25 s before Shift went down. Firefox opens its Troubleshoot Mode
+    when Shift is held as it starts: there Shift waits for the window."""
+    sim = _Browsing()
+    run = usersim.ScenarioRun(sim, "s1", "blocked_site", {})
+    usersim.SCENARIOS["blocked_site"][0](sim, run, {"url": "https://www.tiktok.com/", "browser": browser,
+                                                    "hold_shift": True})
+    assert sim.calls == (["activity", "hold_key", "open_url", "release_keys"] if before
+                         else ["activity", "open_url", "release_keys"])
+    assert [(c["check"], c["result"]) for c in run.checks] == [("the page opened", "FAIL")]
+
+
+def _shift_verdict(acted: float, ev_kind, closes, pressed: bool = True, logged: bool = True) -> list:
+    """The checks of blocked_site with Shift held: PC Mole began closing ``acted`` s after Shift went down."""
+    log = usersim.EventLog(None)
+    sim = type("Sim", (), {"events": log})()
+    run = usersim.ScenarioRun(sim, "s1", "blocked_site", {})
+    seq0 = log.seq
+    down = log.add("key_down", key="shift", vk=16) if pressed else {"t": time.time()}
+    run.started = down["t"] - 3.0
+    if logged:
+        run.data["pcmole_events"] = [{"ts": down["t"] + acted + i, "kind": kind, "detail": detail}
+                                     for i, (kind, detail) in enumerate(closes)]
+        # the close of the run just before (PC Mole's log is read from 2 s before this one began) is not this one's
+        run.data["pcmole_events"].append({"ts": run.started - 1.5, "kind": "app_close", "detail": "chrome.exe (tab) rule=x"})
+    fields = {"session": {"change": "lock"}, "title_changed": {"new": "WhatsApp - Google Chrome", "page_changed": True}}
+    ev = log.add(ev_kind, id="b1", **fields.get(ev_kind, {})) if ev_kind else None
+    usersim._check_held_shift(sim, run, seq0, ev)
+    return [c["result"] for c in run.checks]
+
+
+def test_what_pcmole_does_with_shift_held():
+    tab = ("app_close", "chrome.exe (tab) rule=tiktok")
+    process = ("app_close", "chrome.exe (process) rule=tiktok")
+    failed = ("app_close_failed", "chrome.exe rule=tiktok")
+    assert _shift_verdict(-0.25, "title_changed", [tab]) == ["skip"]               # the laptop's run: no test of it
+    assert _shift_verdict(0.5, "window_closed", [tab, process]) == ["pass", "pass"]  # the browser, not the tab
+    assert _shift_verdict(0.5, "session", [tab, process, failed]) == ["pass", "pass"]  # or the seat locked
+    assert _shift_verdict(0.5, "window_closed", [tab, failed]) == ["pass", "pass"]
+    assert _shift_verdict(0.5, "window_closed", [tab]) == ["pass", "FAIL"]        # Ctrl+Shift+W: every tab
+    assert _shift_verdict(0.5, "title_changed", [tab]) == ["pass", "FAIL"]        # a tab went with Shift down
+    assert _shift_verdict(0.5, None, [tab]) == ["pass"]                           # nothing closed: said elsewhere
+    assert _shift_verdict(0.5, "window_closed", [tab], logged=False) == ["pass", "skip"]
+    assert _shift_verdict(0.5, "window_closed", [tab], pressed=False) == ["FAIL"]
+
+
 def test_no_new_message_within_pcmoles_30_seconds_is_not_a_warning(tmp_path):
     """PC Mole shows the same rule's message at most every 30 s: a site opened again right after
     gets closed without one (ALIEN-17-R4: 3 of 4 runs in a row warned)."""
@@ -379,7 +568,7 @@ def test_every_action_and_scenario_is_documented():
     assert {"status", "fake_app", "open_url", "wait_for", "kill_agent", "screenshot"} <= set(usersim.ACTIONS)
     assert {"smoke", "classify", "measure", "presence", "blocked_app", "blocked_site", "time_up", "tamper_agent",
             "security", "workplace_privacy", "multiseat", "pause", "my_time", "reports", "focus", "agent_required",
-            "bounds", "delta_push", "soak"} == set(usersim.SCENARIOS)
+            "bounds", "delta_push", "soak", "sign_in_hours"} == set(usersim.SCENARIOS)
     for name, (_fn, doc, _logged) in usersim.ACTIONS.items():
         assert doc, name
     for name, (_fn, doc) in usersim.SCENARIOS.items():
@@ -408,6 +597,75 @@ def test_spans_of_a_day():
     assert "allowed=True" in usersim.spans_problem([dict(span(0, 1440, "bedtime"), allowed=True)])
     assert "empty span" in usersim.spans_problem([span(0, 0, "open")])
     assert "without minutes" in usersim.spans_problem([{"kind": "open"}])
+
+
+# -- sign-in hours: what the scenario closes, puts back and reads from PC Mole's log ------------
+def test_a_day_of_sign_in_hours_as_the_state_shows_it():
+    assert usersim.day_windows("07:00-12:00, 13:00-24:00") == [(420, 720), (780, 1440)]
+    assert usersim.day_windows(" 16:00-24:00,00:00-01:00 ") == [(0, 60), (960, 1440)]
+    assert usersim.day_windows("any") == usersim.day_windows("ALL") == [(0, 1440)]
+    assert usersim.day_windows("never") == []
+    for bad in (None, "", "7-8", "07:00-07:00", "20:00-07:00", "07:00-25:00", "07:60-08:00", "noon-ish", 42):
+        assert usersim.day_windows(bad) is None, bad
+    for text in ("07:00-12:00, 13:00-24:00", "00:00-01:00", "never", "all"):
+        assert usersim.windows_text(usersim.day_windows(text)) == text
+    assert usersim.hhmm(0) == "00:00" and usersim.hhmm(845) == "14:05" and usersim.hhmm(1440) == "24:00"
+
+
+WEEK = {"mon": "07:00-20:00", "tue": "07:00-20:00", "wed": "any", "thu": "never", "fri": "16:00-24:00",
+        "sat": "00:00-01:00, 09:00-22:00", "sun": "any"}
+
+
+def test_the_gap_the_scenario_closes():
+    gap = usersim.sign_in_gap(WEEK, "mon", 842, 845)
+    assert gap == {**WEEK, "wed": "all", "sun": "all", "mon": "07:00-14:02, 14:05-20:00"}
+    assert usersim.sign_in_gap(WEEK, "wed", 0, 3)["wed"] == "00:03-24:00"
+    assert usersim.sign_in_gap(WEEK, "wed", 1437, 1440)["wed"] == "00:00-23:57"
+    assert usersim.sign_in_gap(WEEK, "mon", 1195, 1205)["mon"] == "07:00-19:55"     # past the end: cut to it
+    assert usersim.sign_in_gap(WEEK, "mon", 400, 403) is None       # not open then: nothing to close
+    assert usersim.sign_in_gap(WEEK, "mon", 1200, 1203) is None
+    assert usersim.sign_in_gap(WEEK, "thu", 600, 603) is None
+    for bad in (None, {"mon": "07:00-20:00"}, {**WEEK, "tue": "soon"}):
+        assert usersim.sign_in_gap(bad, "mon", 842, 845) is None
+    assert usersim.sign_in_gap(WEEK, "funday", 842, 845) is None
+    assert usersim.sign_in_gap(WEEK, "mon", 845, 845) is None and usersim.sign_in_gap(WEEK, "wed", 1438, 1441) is None
+
+
+def test_the_gap_is_what_pc_mole_reads_and_never_wider():
+    """What the scenario sends is read by the service as the same hours with the gap cut out: narrower
+    every day (no parent PIN), and today closed from the end to the start again."""
+    from pcmole.config import parse_sign_in_hours
+    from pcmole.util import windows_cover
+
+    before, _spans = parse_sign_in_hours(WEEK)
+    gap = usersim.sign_in_gap(WEEK, "sat", 600, 610)
+    after, _spans = parse_sign_in_hours(gap)
+    assert all(windows_cover(before[d], after[d]) for d in range(7))
+    assert after[5] == [(0, 60), (540, 600), (610, 1320)]
+    assert {d: after[d] for d in range(7) if d != 5} == {d: before[d] for d in range(7) if d != 5}
+    assert parse_sign_in_hours(usersim.sign_in_restore({"source": "Home Assistant", "schedule": WEEK}))[0] == before
+
+
+def test_what_puts_the_sign_in_hours_back():
+    assert usersim.sign_in_restore({"source": "config", "schedule": WEEK}) is None      # drop what was set
+    assert usersim.sign_in_restore({"source": "Home Assistant", "schedule": WEEK}) == WEEK
+    assert usersim.sign_in_restore({"source": "Home Assistant", "schedule": {**WEEK, "mon": "soon"}}) is None
+    assert usersim.sign_in_restore({"source": "Home Assistant"}) is None and usersim.sign_in_restore(None) is None
+
+
+def test_what_pc_mole_logged_about_the_sign_out():
+    evs = [{"ts": 1000.0, "kind": "logoff", "detail": "used=60s limit=600 reason=hours (sign-in hours)"},
+           {"ts": 1000.5, "kind": "time_up", "detail": "logoff (hours)"},
+           {"ts": 990.0, "kind": "lock", "detail": "used=1s limit=600 reason=hours"},      # before: not this run's
+           {"ts": 1001.0, "kind": "logoff", "detail": "used=1s limit=600 reason=daily"},  # another end: not counted
+           {"ts": True, "kind": "lock"}, "junk", {"kind": "logoff"}]
+    got = usersim.sign_in_verdict(evs, 995.0)
+    assert got["signed_out"] is True and got["locked"] is False
+    assert [e["detail"] for e in got["logoff"]] == ["used=60s limit=600 reason=hours (sign-in hours)"]
+    assert [e["detail"] for e in got["time_up"]] == ["logoff (hours)"]
+    locked = usersim.sign_in_verdict(evs, 980.0)
+    assert locked["locked"] is True and locked["signed_out"] is True
+    assert usersim.sign_in_verdict(None, 0) == {"signed_out": False, "locked": False, "logoff": [], "lock": [], "time_up": []}
 
 
 def test_export_rows():

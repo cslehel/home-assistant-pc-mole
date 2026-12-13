@@ -358,6 +358,7 @@ class Agent:
     notice = ""
     _notice_pending = False
     _notice_hours: Optional[str] = None   # the work hours as the service last said them
+    _ending: Optional[bool] = None        # what the service was last told about the end of this session
 
     def __init__(self, settings: dict[str, Any]):
         self.settings = settings
@@ -378,6 +379,7 @@ class Agent:
         self.activity = Win32Activity()
         self.audio = CoreAudio(self.want_audio or self.volume_control)
         self.presence = PresenceSignals(controller=bool(settings.get("controller_input", True)))
+        self.presence.display.on_session_end = self._session_end
         self.media = MediaInfoReader(bool(settings.get("now_playing", True)), settings.get("media_apps", []), list(self.browsers))
         self.urls = BrowserUrlReader(self.url_method, settings.get("group_sites_by", "registrable")) if self.url_method != "off" else None
         # workplace mode: reports keep no window title, page address or media title, and the tray
@@ -717,6 +719,18 @@ class Agent:
                 self.tray.notify(TRAY_TITLE, "The browser could not be opened.", "info")
 
     # -- messages from the service -------------------------------------------
+    def _session_end(self, ending: bool) -> None:
+        """Windows ends this session (a sign-out - also one a scheduled task starts - or a shutdown), or a
+        sign-out it announced was cancelled.  The service hears it before this agent is ended with the
+        session: it does not take that end for tampering, nor start a new agent into a session that is
+        going.  Said once per change (Windows asks first, then tells); on Windows' own thread, which waits."""
+        if ending == self._ending:
+            return
+        self._ending = ending
+        log.info("Windows %s this session", "is ending" if ending else "no longer ends")
+        if not self.client.send({"type": "session_ending", "ending": ending}):
+            log.info("the service could not be told: not connected")
+
     def _on_message(self, msg: dict[str, Any]) -> None:
         """Called on the thread reading the connection: anything that can take a while
         (closing a program waits for it, a screenshot, a notification) is handed to the

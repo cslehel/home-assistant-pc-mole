@@ -131,7 +131,11 @@ that user. The service therefore:
 program, reads the website or enforces focus mode - and a user can end the
 agent again and again, or keep it from connecting with a program that fills the
 places for agents that have not introduced themselves yet. The service notices
-either (`agent_killed`, `agent_silent`). With `agent.required: lock` (or
+either (`agent_killed`, `agent_silent`). An agent that says Windows is ending
+its session (a sign-out) is let go without a flag and not started again there
+for five minutes at most; a user who sends that word and then ends the agent
+gains no more than those minutes, and `agent.required` still applies to the
+seat. With `agent.required: lock` (or
 `logoff`) it also acts: the seat of a limited user who has rules, blocked items
 or focus mode on, and whose agent has not reported for
 `agent.required_after_seconds` (two minutes - longer than the watchdog needs to

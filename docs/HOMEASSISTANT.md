@@ -144,7 +144,8 @@ when only one PC is configured) and an optional `pin` field for the parent PIN:
 | `pcmole.earn` | `user`, `minutes`, `reason` |
 | `pcmole.reward` | `user`, `name` |
 | `pcmole.set_limit` | `user`, `scope` (today / weekday / weekend / weekly), `minutes` (empty = drop the override, the limit from `config.yaml` applies again; `unlimited` = no limit) |
-| `pcmole.clear_overrides` | `user` |
+| `pcmole.clear_overrides` | `user` (also drops sign-in hours set from Home Assistant) |
+| `pcmole.set_sign_in_hours` | `user`, `start`, `end` (both, the same every day; neither = the sign-in hours from `config.yaml`): see [Sign-in hours](#sign-in-hours) |
 | `pcmole.block` / `pcmole.unblock` | `user`; `block` also takes `minutes` or `until` (a time): the pause then ends by itself |
 | `pcmole.focus` / `pcmole.focus_off` | `user`, `minutes`, `allow` |
 | `pcmole.extend_bedtime` | `user`, `minutes` |
@@ -370,6 +371,8 @@ Everything is grouped under one HA **device** named after the PC. Its entities:
 - `button` +15 min, +30 min, one **reward** button per `rewards:` entry,
   **bedtime +30 min**, **take screenshot** (when `screenshots.enabled`), log
   off, lock.
+- `time` **sign-in from**, **sign-out at**: today's [sign-in hours](#sign-in-hours)
+  (*unknown* without any); setting one sets every day's.
 - `switch` limit enabled, access paused, **focus mode**, **break reminders**,
   **muted**, **display** (turns that seat's monitor off and on; needs the
   agent, `agent.display_control`), `<rule> rule` (enable/disable a rule).
@@ -482,12 +485,48 @@ action: pcmole.block
 data: {user: kevin, minutes: 45}
 ```
 
+## Sign-in hours
+
+What a scheduled task that signs everybody out at 20:00 does, per child, with warnings first.
+In `config.yaml`:
+
+```yaml
+time_limits:
+  users:
+    - name: kevin
+      sign_in_hours: 07:00-20:00      # or {weekdays: "07:00-20:00", weekend: "08:00-21:00"}
+      action: lock                    # what running out of minutes does; the end of the sign-in hours signs out
+```
+
+Outside the sign-in hours Kevin cannot sign in (the login block of `time_limits.block_method`
+is in place until the start). Before the end he is warned (`warn_at_minutes`, with "your
+allowed hours end"), then the grace countdown runs and he is **signed out** - whatever his
+`action` says. A child the day's limit locked earlier is signed out at the end too. The
+*allowed hours* (`allowed_hours`) are the same window with the user's own `action` at the
+end, which may only lock; the two can be used together. To the child, sign-in hours are
+allowed hours: the tray, the warnings and *My time* call them so. Only limited users have
+them; an unlimited account (a parent) is never signed out.
+
+The **sign-in from** and **sign-out at** entities show today's start and end (*unknown*:
+none). Setting either from Home Assistant keeps today's other end and makes the two the
+sign-in hours of every day, in place of those in `config.yaml`; `pcmole.clear_overrides`
+brings `config.yaml`'s back. An end before the start is after midnight (`16:00` to `01:00`),
+`00:00` is midnight, and `00:00` to `00:00` means no sign-in hours. Wider hours (an earlier
+start, a later end) need the parent PIN; narrower ones do not. A profile can set
+`sign_in_hours` too, unless Home Assistant set them.
+
+```yaml
+# School nights: 07:00 to 20:00 for Kevin, every day (narrower hours need no PIN)
+action: pcmole.set_sign_in_hours
+data: {user: kevin, start: "07:00", end: "20:00"}
+```
+
 ## Profiles (holiday, school day ...)
 
 With `time_limits.profiles` in the PC's `config.yaml` (see the example
 config) every managed user who has profiles gets a **`<user> profile`**
 select: `normal` plus the configured names. Choosing one applies that
-profile's limits, allowed hours and bedtime until another is chosen; what you
+profile's limits, allowed hours, sign-in hours and bedtime until another is chosen; what you
 set by hand (limit today, weekday limit ...) still wins. A profile that gives
 more time needs the parent PIN, like any grant. The list follows the PC's
 configuration: a profile added there appears after the PC reloads it.
@@ -749,7 +788,8 @@ Supported actions:
 | `earn` | `user`, `minutes`, `reason` | bonus minutes recorded as earned |
 | `reward` | `user`, `name` | claim a configured reward |
 | `set_limit` | `user`, `minutes`, `scope: today\|weekday\|weekend\|weekly` | limits |
-| `clear_overrides` | `user` | back to the configured limits |
+| `clear_overrides` | `user` | back to the configured limits (and sign-in hours) |
+| `set_sign_in_hours` | `user`, `hours` (`"07:00-20:00"`, `"all"` for none, or per day `{"weekdays": ..., "weekend": ...}`; left out or empty: `config.yaml`'s) | sign-in hours |
 | `block`, `unblock`, `limit_enabled` | `user`, `enabled` | pause / enable |
 | `limits` | `enabled` | global on/off |
 | `focus`, `focus_off` | `user`, `minutes`, `allow: [...]` | focus mode |

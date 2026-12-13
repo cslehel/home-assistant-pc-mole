@@ -3,6 +3,7 @@ API endpoint end to end (with the real simulator's HTTP handler on the other sid
 the command and its admin level, and - on Windows - who the simulator trusts."""
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import json
 import os
@@ -155,6 +156,8 @@ class RelayBackend:
         self.on, self.workplace = True, False
         self.sessions = {"kevin": [2], "anna": [3]}
         self.logged = []
+        self.origins = []        # who asked, as the event log would record it, for each logged request
+        self._origin = None
 
     def api_usersim(self, user):
         users = [user] if user else list(self.sessions)
@@ -162,8 +165,17 @@ class RelayBackend:
         return {"on": self.on, "until": "2026-12-04T18:00:00" if self.on else None, "workplace": self.workplace,
                 "sessions": sessions, "users": {sid: u for u in users for sid in self.sessions.get(u, [])}}
 
+    @contextlib.contextmanager
+    def api_said_by(self, origin):
+        previous, self._origin = self._origin, origin
+        try:
+            yield
+        finally:
+            self._origin = previous
+
     def api_usersim_log(self, user, what):
         self.logged.append((user, what))
+        self.origins.append(self._origin)
 
     def api_command(self, data):
         return {"ok": True}
@@ -268,6 +280,8 @@ def test_relay_forwards_without_any_token(relayed):
     status, body = _call(api, "POST", "/api/usersim/kevin/scenario", {"name": "smoke", "wait": True})
     assert status == 200 and sim.calls[-1] == ("scenario", {"name": "smoke", "wait": True})
     assert backend.logged[-1] == ("kevin", "POST /scenario smoke")
+    # the event log says who asked, as it does for a command (0.8.0 logged these with no origin)
+    assert backend.origins == ["admin token from 127.0.0.1"] * 2
 
 
 def test_relay_lists_and_says_what_is_missing(relayed):

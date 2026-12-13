@@ -49,6 +49,10 @@ everybody sees their own figures. See [docs/WORKPLACE.md](docs/WORKPLACE.md).
 - **Allowed-hours** windows (e.g. only 07:00–20:00, wrapping past midnight) and
   a separate **bedtime** schedule that can be extended from Home Assistant and
   auto-extends while a parent is home.
+- **Sign-in hours** (`sign_in_hours: 07:00-20:00`): signing in is blocked
+  outside them, and at their end the user is warned and **signed out**, even
+  when running out of minutes only locks. The start and the end can be changed
+  from Home Assistant.
 - Warnings shown in the user's tray before time runs out, a grace countdown,
   then **log off**, **lock**, or **shut down** (configurable per user).
 - **Login blocking** when out of time or outside allowed hours, via the
