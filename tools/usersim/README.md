@@ -128,7 +128,7 @@ below `http://<pc>:47400`:
 | `GET /events?since=N&kind=a,b&wait=30&tail=50` | the timeline (long-polls with `wait`) |
 | `GET /screenshot?scale=0.5` | PNG of all monitors (not through the relay in workplace mode) |
 | `POST /do` `{"action": "...", ...}`, `GET/POST /do/<action>` | an action |
-| `POST /scenario` `{"name": "...", "wait": true, ...}`, `GET /scenario?id=s1` | scenarios |
+| `POST /scenario` `{"scenario": "...", "wait": true, ...}`, `GET /scenario?id=s1` | scenarios (`"name"` names the scenario too, unless `"scenario"` is there: a scenario with a `name` of its own, `blocked_app`, needs `"scenario"`) |
 | `GET/POST /pcmole/<path>` | PC Mole's local API on that PC, with the configured token |
 
 `GET https://<pc>:47392/api/usersim` (admin token, relay on) lists the
@@ -296,7 +296,8 @@ call scenario measure seconds=180 app=excel.exe wait=true expect={"work_minutes"
 call scenario measure seconds=180 app=spotify.exe wait=true expect={"other_minutes":"all","work_minutes":"none"}
 call scenario measure seconds=180 url=https://github.com wait=true expect={"work_minutes":"all"}
 call scenario blocked_app name=<a program parental rules block> expect=open wait=true
-call scenario measure seconds=300 input=none wait=true expect={"work_details.idle_minutes":"all"}
+call scenario measure seconds=300 input=none wait=true expect={"work_details.idle_minutes":3,"other_minutes":2}
+                                                               (idle only after activity.idle_seconds: 120 s by default)
 ```
 
 ## Limits

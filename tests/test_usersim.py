@@ -360,7 +360,8 @@ def test_what_pcmole_does_with_shift_held():
     assert _shift_verdict(0.5, "session", [tab, process, failed]) == ["pass", "pass"]  # or the seat locked
     assert _shift_verdict(0.5, "window_closed", [tab, failed]) == ["pass", "pass"]
     assert _shift_verdict(0.5, "window_closed", [tab]) == ["pass", "FAIL"]        # Ctrl+Shift+W: every tab
-    assert _shift_verdict(0.5, "title_changed", [tab]) == ["pass", "FAIL"]        # a tab went with Shift down
+    # a tab went and the window stayed: the browser did not see Shift either (a Hydra seat), no test of PC Mole
+    assert _shift_verdict(0.5, "title_changed", [tab]) == ["pass", "skip"]
     assert _shift_verdict(0.5, None, [tab]) == ["pass"]                           # nothing closed: said elsewhere
     assert _shift_verdict(0.5, "window_closed", [tab], logged=False) == ["pass", "skip"]
     assert _shift_verdict(0.5, "window_closed", [tab], pressed=False) == ["FAIL"]
@@ -553,7 +554,11 @@ def test_build_request():
     assert usersim.build_request("status", []) == ("GET", "/status", None)
     method, path, body = usersim.build_request("events", ["since=4", "kind=dialog,notification"])
     assert method == "GET" and path.startswith("/events?") and "since=4" in path and "kind=dialog%2Cnotification" in path
-    assert usersim.build_request("scenario", ["smoke", "wait=true"]) == ("POST", "/scenario", {"name": "smoke", "wait": True})
+    assert usersim.build_request("scenario", ["smoke", "wait=true"]) == (
+        "POST", "/scenario", {"scenario": "smoke", "name": "smoke", "wait": True})
+    # a scenario with a name= of its own: the name is its parameter, the scenario is named by "scenario"
+    assert usersim.build_request("scenario", ["blocked_app", "name=x.exe"]) == (
+        "POST", "/scenario", {"scenario": "blocked_app", "name": "x.exe"})
     assert usersim.build_request("result", ["s1", "wait=30"]) == ("GET", "/scenario?id=s1&wait=30", None)
     assert usersim.build_request("cancel", ["s1"]) == ("POST", "/scenario/cancel", {"id": "s1"})
     assert usersim.build_request("do", ["fake_app", "name=x.exe"]) == ("POST", "/do", {"action": "fake_app", "name": "x.exe"})
@@ -562,6 +567,28 @@ def test_build_request():
     for verb, args in (("scenario", []), ("scenario", ["a=b"]), ("do", []), ("result", [])):
         with pytest.raises(usersim.UsageError):
             usersim.build_request(verb, args)
+
+
+def test_a_scenario_with_a_name_of_its_own_can_be_started():
+    """blocked_app takes name=program.exe: "name" named the scenario too, so it could never be started."""
+    started = []
+
+    class Run:
+        def to_dict(self):
+            return {"ok": True}
+
+    class Fake:
+        def start_scenario(self, name, params):
+            started.append((name, params))
+            return Run()
+
+    act = usersim.Simulator.act_scenario
+    act(Fake(), {"scenario": "blocked_app", "name": "x.exe", "expect": "open", "wait": False})
+    act(Fake(), {"name": "smoke", "wait_timeout": 5})                        # as clients before 1.2.1 send it
+    act(Fake(), {"scenario": "smoke", "name": "smoke"})                       # as clients since 1.2.1 send it
+    assert started == [("blocked_app", {"name": "x.exe", "expect": "open"}), ("smoke", {}), ("smoke", {"name": "smoke"})]
+    with pytest.raises(usersim.UsageError):
+        act(Fake(), {"wait": True})
 
 
 def test_every_action_and_scenario_is_documented():

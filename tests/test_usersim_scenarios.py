@@ -179,9 +179,10 @@ class Pc:
                 server.stop()
         shutil.rmtree(self.seat.dir, ignore_errors=True)
 
-    def scenario(self, name: str, **params) -> usersim.ScenarioRun:
-        run = usersim.ScenarioRun(self.seat, "s1", name, params)
-        usersim.SCENARIOS[name][0](self.seat, run, params)
+    def scenario(self, scenario: str, /, **params) -> usersim.ScenarioRun:
+        """(``scenario`` is positional only: blocked_app has a ``name`` of its own.)"""
+        run = usersim.ScenarioRun(self.seat, "s1", scenario, params)
+        usersim.SCENARIOS[scenario][0](self.seat, run, params)
         assert not self.errors, self.errors
         return run
 
@@ -675,3 +676,33 @@ def test_a_pc_mole_without_sign_in_hours_is_a_skip(pc, monkeypatch):
     monkeypatch.setattr(Seat, "me", older)
     run = one.scenario("sign_in_hours")
     assert results(run) == {"PC Mole has sign-in hours": "skip"}
+
+
+# -- blocked_app ----------------------------------------------------------------------------------
+def test_a_blocked_program_is_closed_and_the_state_says_why(pc):
+    one = pc(BASE)
+    status, answer = one.seat.pcmole.request("POST", "/api/command", {"action": "block_item", "user": "kevin",
+                                                                      "item": "usersim-blocked.exe"})
+    assert status == 200 and answer["ok"], answer
+    run = one.scenario("blocked_app", name="usersim-blocked.exe", timeout=30)
+    got = all_pass(run)
+    assert got["closed within 30 s"] == "pass" and got["PC Mole logged the close (app_close)"] == "pass"
+    assert got["the state says why it was closed (activity_details.closed)"] == "pass"
+
+
+def test_a_program_that_never_got_the_front_tests_nothing(pc, monkeypatch):
+    """After a restart the laptop's on-screen display kept the front: PC Mole closes what is in use, so the
+    program it never saw in front was taken for one PC Mole did not close."""
+    one = pc(BASE)
+    real = Seat.do
+
+    def unfocused(self, name, params):
+        res = real(self, name, params)
+        if name == "fake_app":
+            res.update(focused=False, why_not_focused="Windows left AlienwareOn-ScreenDisplay.exe (no title) in front")
+        return res
+
+    monkeypatch.setattr(Seat, "do", unfocused)
+    run = one.scenario("blocked_app", name="usersim-blocked.exe")
+    assert results(run) == {"PC Mole closed the program": "skip"}
+    assert "AlienwareOn-ScreenDisplay.exe" in run.checks[0]["detail"]

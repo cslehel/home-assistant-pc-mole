@@ -11,6 +11,10 @@ so almost everything works the same with either:
   as active (station `Console`); every further seat is listed as
   *disconnected*. PC Mole takes such a session as an active seat (see below
   for how it tells one), and leaves whether it is locked to that seat's agent.
+  On a Hydra seat the agent's own look at the desktop reads as unlocked while
+  the seat shows its lock screen, so it also counts Windows' announcement of
+  the lock to its session (`WM_WTSSESSION_CHANGE`); before that, a locked seat
+  was taken for one that could not be locked and was logged off.
 - **Per-user accounting.** Time is accrued per user from the sessions that
   belong to them. Two children on two seats burn their own budgets in parallel.
 - **Per-seat agents.** One agent is launched per active session, so the correct

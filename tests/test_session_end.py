@@ -8,6 +8,8 @@ session ends, and the service neither counts that end nor starts a new agent whi
 """
 from __future__ import annotations
 
+import pytest
+
 from pcmole.agent import main as agent_main
 from pcmole.agent import win_presence
 from pcmole.corebase import NEVER, SESSION_ENDING_HOLD_SECONDS
@@ -120,6 +122,36 @@ def test_what_windows_says_about_the_end_of_the_session():
     assert win_presence.session_end_news(q, 0, closeapp) is None      # the Restart Manager closes one program
     assert win_presence.session_end_news(e, 1, closeapp | logoff) is None
     assert win_presence.session_end_news(win_presence.WM_CLOSE, 1, logoff) is None
+
+
+def test_what_windows_says_about_the_lock_of_the_session():
+    change = win_presence.WM_WTSSESSION_CHANGE
+    assert win_presence.session_lock_news(change, win_presence.WTS_SESSION_LOCK) is True
+    assert win_presence.session_lock_news(change, win_presence.WTS_SESSION_UNLOCK) is False
+    assert win_presence.session_lock_news(change, 0x5) is None                 # a logon, say
+    assert win_presence.session_lock_news(change, None) is None
+    assert win_presence.session_lock_news(win_presence.WM_ENDSESSION, win_presence.WTS_SESSION_LOCK) is None
+
+
+@pytest.mark.parametrize("desktop, windows, locked", [
+    (False, None, False), (True, None, True),
+    (False, True, True),        # a Hydra seat: the desktop reads as unlocked, Windows announced the lock
+    (True, False, True),        # an announcement never takes a lock away (a screen saver's secure desktop)
+    (False, False, False), (True, True, True),
+])
+def test_a_lock_counts_when_either_says_so(desktop, windows, locked):
+    assert win_presence.locked_by_either(desktop, windows) is locked
+
+
+def test_the_hidden_window_remembers_the_last_lock_or_unlock():
+    monitor = win_presence.DisplayStateMonitor()
+    assert monitor.session_locked is None
+    monitor.session_change(win_presence.WM_WTSSESSION_CHANGE, win_presence.WTS_SESSION_LOCK)
+    assert monitor.session_locked is True
+    monitor.session_change(win_presence.WM_WTSSESSION_CHANGE, 0x5)                 # another change: no news
+    assert monitor.session_locked is True
+    monitor.session_change(win_presence.WM_WTSSESSION_CHANGE, win_presence.WTS_SESSION_UNLOCK)
+    assert monitor.session_locked is False
 
 
 def test_the_hidden_window_passes_it_on():

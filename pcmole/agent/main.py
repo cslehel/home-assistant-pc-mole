@@ -35,7 +35,7 @@ from .media import MediaInfoReader
 from ..workplace import MY_DATA_PATH, redact_report
 from .tray import RequestGuard, TrayIcon, request_label, time_request_options
 from .win_activity import Win32Activity, close_app, close_tab, lock_workstation, set_display_power
-from .win_presence import PresenceSignals, toast_suppressed
+from .win_presence import PresenceSignals, locked_by_either, toast_suppressed
 
 log = logging.getLogger(__name__)
 
@@ -488,7 +488,9 @@ class Agent:
     # -- sampling ------------------------------------------------------------
     def _sample_and_report(self) -> None:
         now = time.monotonic()
-        locked = self.activity.is_locked()
+        # (Windows' own word on a lock counts too: on a Hydra seat the desktop reads as unlocked)
+        locked = locked_by_either(self.activity.is_locked(),
+                                  getattr(getattr(self.presence, "display", None), "session_locked", None))
         input_idle = self.activity.idle_seconds()
         try:
             fg = None if locked else self.activity.foreground()

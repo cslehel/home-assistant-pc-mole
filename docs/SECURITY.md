@@ -71,7 +71,11 @@ that only administrators can change.
 `C:\ProgramData\PC Mole` holds `config.yaml` (API tokens, parent PIN), the database and the service log. Folders under `ProgramData` are
 readable by every user by default, so installing, `harden` and every service
 start restrict it to Administrators and LocalSystem (`secure_data_dir()` in
-`pcmole/hardening.py`). Edit the configuration from an elevated editor. The
+`pcmole/hardening.py`). Any other account the folder's own permissions name
+loses its access at the same time: Windows Explorer adds such an entry when an
+administrator under UAC opens the folder and clicks *Continue*, and everything
+inside inherited it - from then on that account read `config.yaml` without
+elevation. Edit the configuration from an elevated editor. The
 per-session agent writes its own log to `%LOCALAPPDATA%\PC Mole\logs`.
 
 **When the folder cannot be made safe, nothing is installed and the service

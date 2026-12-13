@@ -14,7 +14,7 @@ from pcmole.config import Config, ConfigError
 from pcmole.models import SessionInfo
 from pcmole.winsessions import HydraDetector, WindowsSessions, multiseat_seat
 
-from .test_fix_core import BASE, build, events, tick, user_state
+from .test_fix_core import BASE, build, events, report, tick, user_state
 
 WTS_ACTIVE, WTS_DISCONNECTED = 0, 4
 LOCK_CFG = BASE.replace("grace_seconds: 0", "grace_seconds: 0\n      action: lock")
@@ -182,6 +182,21 @@ def test_a_locked_seat_is_left_alone():
     tick(orch, 1)
     assert sessions.logged_off == [] and events(api, "lock_failed") == []
     assert len(agents.of("lock")) == 1   # not asked again while it stays locked
+
+
+def test_a_hydra_seat_locked_by_its_agents_word_is_not_signed_out():
+    """Windows' lock flag says nothing about a Hydra seat, so its agent's report does (and the agent counts
+    Windows' lock announcement to the session now: on the laptop a seat locked at 14:57:16 read as unlocked,
+    and was signed out 32 s later while it showed its lock screen)."""
+    orch, sessions, api, agents = _out_of_time(seat="hydra")
+    tick(orch)
+    tick(orch, 1)   # the grace warning, then the lock
+    assert len(agents.of("lock")) == 1
+    for _ in range(12):
+        report(orch, sid=2, locked=True)
+        tick(orch, 30)
+    assert sessions.logged_off == [] and events(api, "lock_failed") == []
+    assert len(agents.of("lock")) == 1   # locked: not asked again
 
 
 def test_lock_fallback_none_reports_once_and_keeps_asking():

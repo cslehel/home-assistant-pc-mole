@@ -385,6 +385,43 @@ def already_secured(item: str) -> bool:
         return False
 
 
+def _explicit_strangers(path: str) -> list[str]:
+    """The accounts other than LocalSystem and Administrators that ``path``'s own permissions (not
+    the inherited ones) name, as SID strings.  ``/grant:r`` leaves such an entry where it is, and
+    Windows Explorer adds one: an administrator under UAC who opens the data folder and clicks
+    "Continue" is given access to it by name - for good, and without elevation from then on.
+    Empty without pywin32 or when the permissions cannot be read."""
+    try:
+        import win32security  # type: ignore
+    except ImportError:
+        return []
+    try:
+        dacl = win32security.GetFileSecurity(path, win32security.DACL_SECURITY_INFORMATION).GetSecurityDescriptorDacl()
+        if dacl is None:
+            return []
+        found: list[str] = []
+        for i in range(dacl.GetAceCount()):
+            ace = dacl.GetAce(i)
+            if ace[0][1] & _INHERITED_ACE:
+                continue
+            sid = win32security.ConvertSidToStringSid(ace[-1])
+            if sid not in _TRUSTED_OWNERS and sid not in found:
+                found.append(sid)
+        return found
+    except Exception:  # noqa: BLE001 - is_restricted says it is not restricted then; nothing to remove by name
+        return []
+
+
+def _account_name(sid: str) -> str:
+    try:
+        import win32security  # type: ignore
+
+        name, domain, _kind = win32security.LookupAccountSid(None, win32security.ConvertStringSidToSid(sid))
+        return f"{domain}\\{name}" if domain else name
+    except Exception:  # noqa: BLE001
+        return sid
+
+
 def secure_data_dir(path: str) -> bool:
     """Make the data folder readable and writable by administrators and LocalSystem only.
 
@@ -429,6 +466,16 @@ def secure_data_dir(path: str) -> bool:
         if res.returncode != 0:
             log.warning("could not restrict access to %s: %s %s", path, res.stdout.strip(), res.stderr.strip())
             return False
+        # what the folder names besides those two goes too: an account given access by name keeps it
+        # through /grant:r, and what is inside inherits it
+        for sid in _explicit_strangers(path):
+            res = _icacls(path, "/remove", f"*{sid}", "/L", "/Q")
+            if res.returncode != 0:
+                log.warning("could not take %s's access to %s away: %s %s", _account_name(sid), path,
+                            res.stdout.strip(), res.stderr.strip())
+                return False
+            log.warning("data folder %s: %s had access of its own to it (Windows Explorer's \"Continue\" gives an "
+                        "administrator that); taken away", path, _account_name(sid))
         if first:
             # The folder is closed to everybody else now; what somebody put there before goes aside.
             strangers = _strangers(path, trusted)

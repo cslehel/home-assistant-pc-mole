@@ -53,7 +53,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-VERSION = "1.2.0"
+VERSION = "1.2.2"
 APP_NAME = "pcmole-usersim"
 DEFAULT_PORT = 47400
 PORT_TRIES = 10
@@ -3584,13 +3584,19 @@ class Simulator:
 
     @action("scenario")
     def act_scenario(self, p: dict) -> dict:
-        """Run a scenario: name=smoke [its parameters] [wait=false: answer when it is done] [wait_timeout=3600].
-        Scenarios that take longer than a few minutes: start without wait, then scenario_result id=s1 wait=500."""
+        """Run a scenario: scenario=smoke [its parameters] [wait=false: answer when it is done] [wait_timeout=3600].
+        (name=smoke as well, as clients before 1.2.1 send it; a scenario with a name= of its own, blocked_app,
+        is asked for with scenario=.) Scenarios that take longer than a few minutes: start without wait, then
+        scenario_result id=s1 wait=500."""
         p = dict(p)
-        name = _str(p, "name", required=True) or ""
+        if p.get("scenario") not in (None, ""):
+            name = str(p.pop("scenario"))
+        else:
+            name = _str(p, "name", required=True) or ""
+            p.pop("name", None)
         wait = _bool(p, "wait", False)
         timeout = _num(p, "wait_timeout", 3600, 1, 7200)
-        for key in ("name", "wait", "wait_timeout"):
+        for key in ("wait", "wait_timeout"):
             p.pop(key, None)
         run = self.start_scenario(name, p)
         if wait:
@@ -4053,6 +4059,13 @@ def sc_blocked_app(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     if not res.get("id"):
         run.check("the program started", False, brief(res))
         return
+    if res.get("hwnd") and not res.get("focused") \
+            and not sim.events.wait(seq0, {"kind": "foreground", "tracked": res["id"]}, 5):
+        # PC Mole closes what is in use; a program that never got the front tests nothing (on the laptop a
+        # vendor's on-screen display kept it after a restart, until a person clicked a window)
+        run.check(f"PC Mole {'closed' if expect == 'closed' else 'left'} the program", None,
+                  f"not tested: it did not come to the front ({res.get('why_not_focused') or 'something else kept it'})")
+        return
     hits = sim.events.wait(seq0, {"kind": "process_exit", "id": res["id"]}, timeout)
     ev = hits[0] if hits else None
     if expect == "closed":
@@ -4172,7 +4185,12 @@ def _check_held_shift(sim: Simulator, run: ScenarioRun, seq0: int, ev: Optional[
         return   # nothing closed at all: "closed within" says so
     check = "with Shift held, PC Mole closed the browser or locked the seat (no Ctrl+W)"
     if ev["kind"] == "title_changed":
-        run.check(check, False, f"the tab went while Shift was down (now {ev.get('new')!r})")
+        # Only the tab went and the window stayed: the browser took the Ctrl+W without Shift, so the Shift
+        # held here did not reach it (with Shift it is Ctrl+Shift+W, which closes the window). Nothing was
+        # held as far as the programs of this seat could tell - seen on a seat of Hydra Multi-Seat.
+        run.check(check, None, f"not tested: the tab went and the window stayed (now {ev.get('new')!r}), so the "
+                  "browser did not see the Shift held here either - this seat's programs do not get the simulator's "
+                  "Shift; a person holding Shift tests it")
         return
     if ev["kind"] == "session":
         run.check(check, True, "the seat was locked")
@@ -5989,7 +6007,9 @@ def build_request(verb: str, args: list) -> tuple:
     if verb == "scenario":
         if not args or "=" in args[0]:
             raise UsageError("scenario NAME [key=value ...]")
-        return "POST", "/scenario", {"name": args[0], **parse_kv(args[1:])}
+        params = parse_kv(args[1:])
+        # "scenario" names it; "name" too, for a simulator before 1.2.1 - unless the scenario has a name= of its own
+        return "POST", "/scenario", {"scenario": args[0], **({} if "name" in params else {"name": args[0]}), **params}
     if verb in ("result", "cancel"):
         if not args:
             raise UsageError(f"{verb} ID")

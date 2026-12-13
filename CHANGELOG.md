@@ -4,6 +4,37 @@ All notable changes to this project are listed here. Versions follow
 [semantic versioning](https://semver.org/). The release workflow publishes the
 section of the version being tagged as the release notes.
 
+## [Unreleased]
+
+From the first full run of the user simulator on the laptop (both modes, a console seat and a
+Hydra Multi-Seat seat).
+
+### Fixed
+
+- **A locked Hydra seat is no longer signed out.** On a Hydra seat the agent read its desktop as
+  unlocked while the seat showed its lock screen, so the service took the lock for one that failed
+  and logged the locked seat off (`multiseat.lock_fallback`) half a minute later - the seat then
+  stayed dark until the PC was restarted. The agent now also counts Windows' announcement of a
+  lock to its session (`WM_WTSSESSION_CHANGE`); it can only add a lock, so an ordinary session
+  is judged as before.
+- **The data folder takes back access given to an account by name.** Windows Explorer gives an
+  administrator under UAC who opens `C:\ProgramData\PC Mole` and clicks *Continue* access to it by
+  name, everything inside inherits it, and `/grant:r` left that entry: the account read
+  `config.yaml` (the API token) without elevation. Every start of the service now removes any
+  account but Administrators and LocalSystem from the folder's own permissions, and logs it.
+- **The user simulator (`tools/usersim`, 1.2.2):**
+  - `blocked_app` can be started again: its `name=` (the program) was taken for the name of the
+    scenario, so `call scenario blocked_app name=x.exe` asked for a scenario called `x.exe`. A
+    scenario is now named by `scenario` in `POST /scenario` (`name` still works without it), and
+    the client sends both unless the scenario has a `name` of its own.
+  - `blocked_app` is a `skip`, not a failure, when its program never came to the front (after a
+    restart the laptop's on-screen display kept it): PC Mole closes what is in use.
+  - `blocked_site hold_shift=true` is a `skip` when only the tab went and the window stayed: the
+    browser did not see the Shift held either (with Shift, Ctrl+W closes the window), which is what
+    a Hydra seat does with the simulator's input. It was a failure of PC Mole's.
+  - The README asked workplace mode's idle check for five idle minutes out of five without input;
+    the first two (`activity.idle_seconds`) are not idle yet, and count as other time.
+
 ## [0.9.0] - 2026-12-13
 
 Sign-in hours: a start and an end per child, outside which signing in is blocked and at whose end

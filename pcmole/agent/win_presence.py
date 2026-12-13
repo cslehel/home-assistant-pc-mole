@@ -47,6 +47,32 @@ WM_QUERYENDSESSION = 0x0011
 WM_ENDSESSION = 0x0016
 ENDSESSION_CLOSEAPP = 0x00000001      # the Restart Manager closes the program (an update): the session goes on
 DEVICE_NOTIFY_WINDOW_HANDLE = 0
+WM_WTSSESSION_CHANGE = 0x02B1
+WTS_SESSION_LOCK, WTS_SESSION_UNLOCK = 0x7, 0x8
+NOTIFY_FOR_THIS_SESSION = 0
+
+
+def session_lock_news(msg: int, wparam: Any) -> Optional[bool]:
+    """What a window message says about the lock of this session (pure; unit-tested): True - Windows locked
+    it, False - unlocked it, None - nothing (another message, another kind of session change)."""
+    if msg != WM_WTSSESSION_CHANGE:
+        return None
+    change = int(wparam or 0)
+    if change == WTS_SESSION_LOCK:
+        return True
+    if change == WTS_SESSION_UNLOCK:
+        return False
+    return None
+
+
+def locked_by_either(desktop_says: bool, windows_said: Optional[bool]) -> bool:
+    """Is the session locked (pure; unit-tested)?  ``desktop_says``: the input desktop (and the lock flag)
+    as the agent reads them; ``windows_said``: the last lock or unlock Windows announced to this session
+    (None: none since the agent started).  The announcement can only add a lock: on a seat of Hydra
+    Multi-Seat, which Windows lists as a disconnected session, the desktop reads as unlocked while the
+    seat shows its lock screen - and the service took the lock for one that failed and signed the locked
+    seat out (``multiseat.lock_fallback``)."""
+    return bool(desktop_says or windows_said is True)
 
 
 def session_end_news(msg: int, wparam: Any, lparam: Any) -> Optional[bool]:
@@ -331,6 +357,8 @@ class DisplayStateMonitor:
     def __init__(self):
         self.display_state: Optional[str] = None   # on | off | dimmed
         self.user_present: Optional[bool] = None
+        # the last lock (True) or unlock (False) Windows announced to this session; None: none yet
+        self.session_locked: Optional[bool] = None
         self.on_session_end: Optional[Callable[[bool], None]] = None
         self._hwnd = None
         self._thread: Optional[threading.Thread] = None
@@ -391,6 +419,9 @@ class DisplayStateMonitor:
                 if msg in (WM_QUERYENDSESSION, WM_ENDSESSION):
                     self.session_end(msg, wparam, lparam)
                     return 1 if msg == WM_QUERYENDSESSION else 0   # never in a sign-out's way
+                if msg == WM_WTSSESSION_CHANGE:
+                    self.session_change(msg, wparam)
+                    return 0
             except Exception:  # noqa: BLE001
                 log.debug("power notification handling failed", exc_info=True)
             return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
@@ -427,6 +458,14 @@ class DisplayStateMonitor:
                 if h:
                     self._handles.append(h)
             self.available = bool(self._handles)
+            try:   # lock and unlock of this session (WM_WTSSESSION_CHANGE)
+                wts = ctypes.WinDLL("wtsapi32")
+                wts.WTSRegisterSessionNotification.argtypes = [wintypes.HWND, wintypes.DWORD]
+                wts.WTSRegisterSessionNotification.restype = wintypes.BOOL
+                if not wts.WTSRegisterSessionNotification(self._hwnd, NOTIFY_FOR_THIS_SESSION):
+                    log.debug("session notifications could not be registered")
+            except Exception:  # noqa: BLE001 - the lock is then read from the desktop alone, as before
+                log.debug("session notifications are not available", exc_info=True)
             self._ready.set()
             msg = wintypes.MSG()
             while user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
@@ -441,6 +480,12 @@ class DisplayStateMonitor:
                     user32.UnregisterPowerSettingNotification(h)
                 except Exception:  # noqa: BLE001
                     pass
+
+    def session_change(self, msg: int, wparam: Any) -> None:
+        """A WM_WTSSESSION_CHANGE: a lock or an unlock is remembered (separated out so it is unit-testable)."""
+        news = session_lock_news(msg, wparam)
+        if news is not None:
+            self.session_locked = news
 
     def session_end(self, msg: int, wparam: Any, lparam: Any) -> None:
         """A message about the end of the session: passed on when it says something (separated out so it is

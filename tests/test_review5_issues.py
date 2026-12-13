@@ -493,6 +493,7 @@ def test_d09_secure_data_dir_runs_icacls_for_the_folder_only(monkeypatch, tmp_pa
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setattr(hardening, "_icacls", lambda *args: calls.append(args) or Done())
     monkeypatch.setattr(hardening, "_is_reparse_point", lambda _p: False)
+    monkeypatch.setattr(hardening, "_explicit_strangers", lambda _p: [])   # (the real one reads tmp_path's own ACL)
     monkeypatch.setattr(hardening, "is_restricted", lambda _p: True)
     monkeypatch.setattr(hardening, "foreign_owned", lambda _p: [])
     monkeypatch.setattr(hardening, "_trusted_owners", lambda: set())
@@ -507,6 +508,44 @@ def test_d09_secure_data_dir_runs_icacls_for_the_folder_only(monkeypatch, tmp_pa
     assert [args[0] for args in calls] == [str(tmp_path), str(tmp_path), odd, odd]
 
 
+def test_an_account_named_in_the_folders_own_permissions_loses_its_access(monkeypatch, tmp_path):
+    """Explorer's "Continue" gives an administrator under UAC access to the data folder by name; /grant:r
+    left that entry, and everything inside inherited it (found on a test PC: config.yaml readable)."""
+    calls = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+
+    monkeypatch.setattr(sys, "platform", "win32")
+    monkeypatch.setattr(hardening, "_icacls", lambda *args: calls.append(args) or Done())
+    monkeypatch.setattr(hardening, "_is_reparse_point", lambda _p: False)
+    monkeypatch.setattr(hardening, "is_restricted", lambda _p: False)
+    monkeypatch.setattr(hardening, "_strangers", lambda _p, _t: [])
+    monkeypatch.setattr(hardening, "_trusted_owners", lambda: set())
+    monkeypatch.setattr(hardening, "_explicit_strangers", lambda _p: ["S-1-5-21-1-2-3-1001"])
+    assert hardening.secure_data_dir(str(tmp_path)) is True
+    assert (str(tmp_path), "/remove", "*S-1-5-21-1-2-3-1001", "/L", "/Q") in calls
+    assert calls.index((str(tmp_path), "/remove", "*S-1-5-21-1-2-3-1001", "/L", "/Q")) == 2   # after the grant
+
+    class Refused:
+        returncode, stdout, stderr = 5, "", "Access is denied."
+
+    monkeypatch.setattr(hardening, "_icacls", lambda *args: Refused() if "/remove" in args else Done())
+    assert hardening.secure_data_dir(str(tmp_path)) is False        # still readable by that account: not safe
+
+
+@pytest.mark.parametrize("aces, strangers", [
+    (((0x10, "S-1-5-18"), (0x10, "S-1-5-32-544")), []),
+    (((0, "S-1-5-18"), (0, "S-1-5-32-544")), []),                                   # our own grants
+    (((0, "S-1-5-18"), (0, "S-1-5-21-1-2-3-1001"), (0, "S-1-5-21-1-2-3-1001")), ["S-1-5-21-1-2-3-1001"]),
+    (((0x10, "S-1-5-32-545"),), []),                  # inherited: /inheritance:r has taken it away already
+    (None, []),
+])
+def test_which_accounts_the_folders_own_permissions_name(monkeypatch, aces, strangers):
+    monkeypatch.setitem(sys.modules, "win32security", FakeSecurity(aces=aces))
+    assert hardening._explicit_strangers("x") == strangers
+
+
 def test_d09_the_first_time_everything_is_secured(monkeypatch, tmp_path):
     (tmp_path / "pcmole.db").write_text("x")
     calls = []
@@ -518,6 +557,7 @@ def test_d09_the_first_time_everything_is_secured(monkeypatch, tmp_path):
     monkeypatch.setattr(hardening, "_icacls", lambda *args: calls.append(args) or Done())
     monkeypatch.setattr(hardening, "_is_reparse_point", lambda _p: False)
     monkeypatch.setattr(hardening, "is_restricted", lambda _p: False)
+    monkeypatch.setattr(hardening, "_explicit_strangers", lambda _p: [])   # (the real one reads tmp_path's own ACL)
     monkeypatch.setattr(hardening, "_owner_sid", lambda _p: "S-1-5-32-544")
     monkeypatch.setattr(hardening, "_trusted_owners", lambda: {"S-1-5-32-544"})
     monkeypatch.setattr(hardening, "already_secured", lambda _item: True)          # not asked the first time
