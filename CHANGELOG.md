@@ -6,8 +6,19 @@ section of the version being tagged as the release notes.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-14
+
 From the first full run of the user simulator on the laptop (both modes, a console seat and a
 Hydra Multi-Seat seat).
+
+### Install
+
+- **Standalone Windows version:** update from the *PC Mole update* entity in
+  Home Assistant - or download `pcmole-0.9.1-windows-x64.zip` below, right-click it,
+  choose **Properties**, tick **Unblock**, extract it and run **install.cmd**. Details:
+  [installation guide](https://github.com/cslehel/home-assistant-pc-mole/blob/main/docs/INSTALL.md).
+- **Home Assistant:** nothing in the integration changed but its version number; updating it is
+  optional. The PC and the integration can be updated in either order.
 
 ### Fixed
 
