@@ -136,7 +136,7 @@ place of `python -m pcmole` below.
 | `python -m pcmole schema` | print the JSON Schema of `config.yaml` (for editors that complete and check setting names) |
 | `python -m pcmole pin-hash` | ask for the parent PIN and print a `parent_pin_hash` value for the config (`pin-hash 1234` also works, but leaves the PIN in the command history) |
 | `python -m pcmole make-cert` | create a certificate for HTTPS on the local API and print the `api:` lines and its fingerprint ([API.md](API.md#https)) |
-| `python -m pcmole unblock-all` | emergency: restore logon rights for all managed users |
+| `python -m pcmole unblock-all` | emergency: restore logon rights for every account PC Mole blocked (those of `config.yaml`, and any other its event log names) |
 | `python -m pcmole setup-api` | set up the local API for the Home Assistant integration in `config.yaml` (on for the LAN, a token, HTTPS with a new certificate), restart the service and print the token; keeps an existing token and certificate; `--show` only prints them ([HOMEASSISTANT.md](HOMEASSISTANT.md#setup)) |
 | `python -m pcmole api-token` | print a random API token + the `api:` block for the Home Assistant integration |
 | `python -m pcmole selftest` | list which components (optional backends) are available |
@@ -230,7 +230,7 @@ All of the above are readable by administrators only.
 If a user is wrongly locked out:
 
 ```powershell
-python -m pcmole unblock-all    # restores logon hours / re-enables accounts
+python -m pcmole unblock-all    # restores logon hours / re-enables accounts (also those only the event log knows)
 ```
 
 or in Home Assistant toggle the **Time limits** switch off, or send
@@ -241,7 +241,7 @@ Standalone version: run the new version's `install.cmd`, or let the PC do it:
 
 - **From Home Assistant:** the **PC Mole update** entity shows the installed
   and the latest released version and has an *Install* button; **Check for PC
-  Link update** looks for a new release at once.
+  Mole update** looks for a new release at once.
 - **Automatically:** set `auto_install: true`.
 
 ```yaml
