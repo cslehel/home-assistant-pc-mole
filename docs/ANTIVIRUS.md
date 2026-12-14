@@ -1,89 +1,68 @@
-# Antivirus, SmartScreen & false positives
+# Antivirus programs, SmartScreen and false positives
 
-You asked to make sure the app "will not trigger any antivirus software." Here
-is an honest, practical answer.
+This document tells you why antivirus programs can report PC Mole, and how to prevent these reports. For the meaning of the terms, see [TERMS.md](TERMS.md).
 
-## The honest part
+## Why antivirus programs can report PC Mole
 
-No one can *guarantee* zero antivirus detections, and any claim otherwise is
-false. This program legitimately performs actions that behavioral/heuristic
-engines watch closely:
+Nobody can guarantee that no antivirus program reports a program. PC Mole correctly does these actions, and behavior-based antivirus engines watch them closely:
 
-- launching a process into **another user's session** with their token
-  (`CreateProcessAsUser`);
-- **logging users off** and changing account **logon hours**
-  (`NetUserSetInfo`, `net.exe user /times`);
-- running as a **LocalSystem service** that **resists being stopped**;
-- reading other windows via **UI Automation**;
-- starting **PowerShell** from the service while it updates itself (to read
-  the download's signatures and to run its installer).
+- it starts a process in the **session of a different user** with the token of that user (`CreateProcessAsUser`);
+- it **signs out users** and changes the **logon hours** of accounts (`NetUserSetInfo`, `net.exe user /times`);
+- it runs as a **LocalSystem service** that **resists a stop**;
+- it reads other windows through **UI Automation**;
+- during a self-update, the service starts **PowerShell** to read the signatures of the download and to run its installer.
 
-Those are exactly the behaviors this tool is *supposed* to have. The correct
-way to keep antivirus happy is **transparency + code signing + an allowlist
-entry**, never obfuscation. In fact packing/obfuscating to "hide" from AV makes
-detection *more* likely and hurts your SmartScreen reputation.
+PC Mole must do these actions. The correct method to prevent reports is **openness, a code signature and an exclusion**, never hidden code. A packed or hidden program makes reports *more* likely and damages the SmartScreen reputation.
 
-## What actually reduces false positives
+## How to prevent false positives
 
-1. **Code-sign the executables.** An unsigned executable from an unknown
-   publisher is the most common reason for a false positive, and the
-   standalone build is no exception. The build workflow signs `pcmole.exe`
-   and `pcmole-agent.exe` automatically when you add a code-signing
-   certificate as two repository secrets: `SIGN_PFX_BASE64` (the `.pfx` file,
-   base64-encoded) and `SIGN_PFX_PASSWORD`. To sign by hand:
-   ```powershell
-   signtool sign /f cert.pfx /p <password> /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 pcmole.exe pcmole-agent.exe
-   ```
-   An **OV** certificate builds SmartScreen reputation over time; an **EV**
-   certificate gives instant SmartScreen trust.
+1. **Sign the executables.** An unsigned executable from an unknown publisher is the most frequent cause of a false positive. The standalone version is no exception. See [Sign the executables](#sign-the-executables).
+2. **Build the program correctly.** The standalone version already follows the rules that keep the heuristics calm (`packaging/pcmole.spec`):
+   - a build in one folder, not one self-extracting file;
+   - no UPX compression;
+   - a Windows version resource and an icon;
+   - each build comes from the public source code, through GitHub Actions. Thus each person can check what went into it.
+3. **Use a Python install if necessary.** A Python install runs the service through the official, signed `python.exe` and `pythonservice.exe`. Thus it has no executable of its own. Use it if a strict antivirus program does not accept the unsigned standalone version.
+4. **Add an exclusion** for the installation folder on the PC. An administrator does this once. `defender-exclusion.ps1` (in the zip file and in `packaging/`) contains the steps for Microsoft Defender. Do this only on PCs that you own.
+5. **Report false positives** to each vendor that reports a signed build. For Microsoft, use https://www.microsoft.com/wdsi/filesubmission. Other vendors have similar forms.
+6. **Keep the project open and reproducible.** A public repository and signed releases from a known publisher change an "unknown program" into a "trusted app".
 
-   Signing also protects the self-update: a signed copy only installs an
-   update signed by the same publisher. For that `install.ps1` must be
-   signed too and the package must contain a signed catalog of all its files
-   (`pcmole.cat`); the workflow does both. When signing by hand, do the same
-   as described in
-   [DEVELOPMENT.md](DEVELOPMENT.md#building-the-standalone-windows-version)
-   or the PC will refuse to update itself to that build. See
-   [SECURITY.md](SECURITY.md#code-signature-of-an-update).
+## Sign the executables
 
-2. **Build cleanly.** The standalone build already follows the practices that
-   keep heuristics calm (`packaging/pcmole.spec`): a one-folder build instead of
-   a self-extracting single file, no UPX compression, a Windows version
-   resource and an icon, and every build is made from public source by
-   GitHub Actions, so anyone can check what went into it.
+The build workflow signs `pcmole.exe` and `pcmole-agent.exe` automatically when the repository has a code-signing certificate in two secrets:
 
-3. **Or run from a Python install.** The Python variant runs the service
-   through the official, signed `python.exe`/`pythonservice.exe`, so there is
-   no custom executable at all. It is the fallback when a strict antivirus
-   will not accept the unsigned standalone build.
+- `SIGN_PFX_BASE64`: the `.pfx` file, base64-encoded;
+- `SIGN_PFX_PASSWORD`: its password.
 
-4. **Add an allowlist / exclusion** for the install folder on the managed PC
-   (the admin does this once). Steps for Microsoft Defender are in
-   `defender-exclusion.ps1` (in the zip, and in `packaging/`). Do this only
-   on machines you own.
+To sign by hand, run this command:
 
-5. **Submit false-positive reports** to any vendor that flags a signed build:
-   - Microsoft: https://www.microsoft.com/wdsi/filesubmission
-   - Others have similar "submit a false positive" forms.
+```powershell
+signtool sign /f cert.pfx /p <password> /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 pcmole.exe pcmole-agent.exe
+```
 
-6. **Keep it open-source and reproducible.** A public repo + signed releases
-   from a known publisher is what turns "unknown binary" into "trusted app."
+A signature alone does not stop the SmartScreen warning. With an OV or an EV certificate, SmartScreen shows a warning until the app has a reputation. The warning shows the verified publisher name. EV certificates no longer bypass SmartScreen. Source: [SmartScreen reputation for Windows app developers](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation) (Microsoft Learn).
 
-## What this project does *not* do
+The signature also protects the self-update: a signed copy installs only an update with a signature of the same publisher. For this, `install.ps1` must also have a signature, and the package must contain a signed catalog of all its files (`pcmole.cat`). The workflow does the two.
 
-It does not obfuscate, pack, encrypt strings, hollow processes, disable
-Defender, or hide from the process list to evade detection. Those techniques
-would (a) increase detections, (b) destroy your code-signing reputation, and
-(c) be user-hostile on your own machine. Tamper resistance is done with
-supported Windows service ACLs instead — see [SECURITY.md](SECURITY.md).
+> [!CAUTION]
+> **If you sign a build by hand, also sign `install.ps1` and make the signed catalog.** Do the steps in [DEVELOPMENT.md](DEVELOPMENT.md#build-the-standalone-version). Otherwise the PC refuses to update itself to that build. See [SECURITY.md](SECURITY.md#code-signature-of-an-update).
 
-## Recommended deployment
+## What PC Mole does not do
 
-For a home setup:
+PC Mole does not hide its code, pack it, encrypt its strings, replace other processes, disable Defender, or hide itself from the process list. These methods have these results:
 
-1. Use the standalone version from the Releases page (a signed build if you
-   have configured a certificate).
-2. Unblock the zip before extracting it, then run `install.cmd`.
-3. If your antivirus flags it, run `defender-exclusion.ps1` as administrator
-   and report the false positive to the vendor.
-4. If a strict antivirus still refuses it, use the Python install instead.
+- more reports from antivirus programs;
+- a damaged reputation of the code signature;
+- a program that works against the owner of the PC.
+
+PC Mole gets its tamper resistance from the supported service permissions of Windows (see [SECURITY.md](SECURITY.md)).
+
+## Recommended installation
+
+For a home setup, do these steps:
+
+1. Use the standalone version from the Releases page. Use a signed build if you configured a certificate.
+2. Unblock the zip file before you extract it.
+3. Run `install.cmd`.
+4. If your antivirus program reports PC Mole, run `defender-exclusion.ps1` as administrator. Also report the false positive to the vendor.
+5. If a strict antivirus program still refuses PC Mole, use the Python install.

@@ -1,43 +1,46 @@
-Home Assistant PC Mole - standalone Windows build (no Python needed)
-=====================================================================
+Home Assistant PC Mole - standalone version for Windows (no Python necessary)
+=============================================================================
 
 INSTALL
- 1. Before extracting: right-click the downloaded zip > Properties >
-    tick "Unblock" > OK. (Otherwise Windows warns about every file.)
- 2. Extract the zip and double-click install.cmd. Allow the administrator prompt.
- 3. The first run creates C:\ProgramData\PC Mole\config.yaml, with the
-    connection to Home Assistant already set up, and opens it in Notepad.
-    Enter your users, save it, then double-click install.cmd again.
-    The program is copied to C:\Program Files\PC Mole and the service starts;
-    the installer ends by showing a token.
- 4. In Home Assistant (with the PC Mole integration installed): Settings ->
-    Devices & services. The PC shows up under "Discovered": click Add and
-    enter the token. More:
+ 1. Before you extract the zip file: right-click it > Properties >
+    tick "Unblock" > OK. Otherwise Windows warns about each file.
+ 2. Extract the zip file and double-click install.cmd.
+ 3. Allow the administrator prompt.
+ 4. The first run makes C:\ProgramData\PC Mole\config.yaml and opens it in
+    Notepad. The connection to Home Assistant is already in the file.
+ 5. Enter your users and save the file.
+ 6. Double-click install.cmd again. The installer copies the program to
+    C:\Program Files\PC Mole and starts the service. At the end, it shows a
+    token.
+ 7. In Home Assistant (with the PC Mole integration), open Settings ->
+    Devices & services. The PC shows under "Discovered". Click Add and enter
+    the token. More information:
     https://github.com/cslehel/home-assistant-pc-mole/blob/main/docs/HOMEASSISTANT.md
 
-UPGRADE
-    Extract the new version and double-click install.cmd. Settings and
-    statistics are kept.
+UPDATE
+    Extract the new version and double-click install.cmd. The settings and
+    the statistics stay.
 
 UNINSTALL
-    Double-click uninstall.cmd. Managed users get their logon rights back.
-    Settings and statistics stay in C:\ProgramData\PC Mole; to delete them too,
-    run in PowerShell:  .\uninstall.ps1 -Purge
+    Double-click uninstall.cmd. All accounts that PC Mole blocked can sign in
+    again. The settings and the statistics stay in C:\ProgramData\PC Mole.
+    To delete them also, run this command in PowerShell:  .\uninstall.ps1 -Purge
 
-AFTER EVERY EDIT OF config.yaml (from an administrator prompt)
+AFTER EACH CHANGE OF config.yaml (from a prompt as administrator)
     "C:\Program Files\PC Mole\pcmole.exe" check-config
-    It says whether the file loads and lists what it is warned about. A setting
-    whose name is misspelt is ignored - a limit that is not there - and this is
-    the first place that says so. (Home Assistant shows the same list as
-    "Configuration warnings".)
+    The command tells you if the file loads, and lists the warnings.
+    The service ignores a setting with a spelling error in its name, so that
+    limit does not apply. check-config tells you first. Home Assistant shows
+    the same list as "Configuration warnings".
 
-COMMANDS (from an administrator prompt)
+COMMANDS (from a prompt as administrator)
     "C:\Program Files\PC Mole\pcmole.exe" help
-    "C:\Program Files\PC Mole\pcmole.exe" diagnostics       (a zip for a problem report)
-    "C:\Program Files\PC Mole\pcmole.exe" setup-api --show    (the token again)
+    "C:\Program Files\PC Mole\pcmole.exe" diagnostics       (a zip file for a problem report)
+    "C:\Program Files\PC Mole\pcmole.exe" setup-api --show    (shows the token again)
     "C:\Program Files\PC Mole\pcmole.exe" selftest
 
-ANTIVIRUS
-    If your antivirus flags the program, see
+ANTIVIRUS PROGRAMS
+    If your antivirus program reports PC Mole, read
     https://github.com/cslehel/home-assistant-pc-mole/blob/main/docs/ANTIVIRUS.md
-    defender-exclusion.ps1 adds a Microsoft Defender exclusion (run as administrator).
+    defender-exclusion.ps1 adds an exclusion to Microsoft Defender. Run it as
+    administrator.

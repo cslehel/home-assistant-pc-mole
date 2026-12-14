@@ -1,163 +1,132 @@
-# The system-tray icon
+# The tray icon
 
-Each logged-in user sees a tray icon (one per seat) provided by the per-session
-agent. It is drawn natively via `Shell_NotifyIcon` (no extra GUI dependency, so
-a smaller footprint and less for antivirus to look at).
+Each user who signs in gets a tray icon, one for each seat. The agent of the session shows it. The agent draws the icon with `Shell_NotifyIcon`. Thus it needs no extra GUI library, it uses less memory, and antivirus programs have less to examine. For the meaning of the terms, see [TERMS.md](TERMS.md).
 
-## What it shows
-- **Colour = state**
-  - green: connected to the service, time remaining;
-  - amber: 15 minutes or less remaining;
-  - blue: focus / homework mode is on;
-  - red: out of time, outside allowed hours, past bedtime, or access paused;
-  - grey: not currently connected to the service.
-- **Tooltip / menu**: the current status line, e.g. "1 h 20 min left today",
-  "No time limit", "Outside allowed hours", "Bedtime", "Computer access
-  paused until 18:30", "Focus mode (40 min left)". When nothing is left it
-  says why: "Today's time is used up", "This week's time is used up" - and
-  "25 min left this week" when the week is what runs out first.
-- **Balloon notifications**: time-warning countdowns, the grace-period warning
-  before logoff/lock, break reminders, "this app is not allowed / will be
-  closed" notices from rules and focus mode, bonus-time confirmations, a note
-  when a parent took a screenshot (`screenshots.notify_user`), and any message
-  pushed from Home Assistant.
+## What the tray icon shows
+
+The color of the icon shows the state:
+
+- **green**: the agent is connected to the service, and the user has time left;
+- **amber**: 15 minutes or less are left;
+- **blue**: focus mode is on;
+- **red**: the user is out of time, outside the allowed hours, after the bedtime, or the access is paused;
+- **gray**: the agent is not connected to the service.
+
+The tooltip and the menu show a status line. Examples: "1 h 20 min left today", "No time limit", "Outside allowed hours", "Bedtime", "Computer access paused until 18:30", "Focus mode (40 min left)".
+
+When no time is left, the status line gives the reason: "Today's time is used up" or "This week's time is used up". When the week ends first, it shows "25 min left this week".
+
+The tray icon shows balloon messages for:
+
+- the warnings before the time ends;
+- the warning of the grace period before a sign-out or a lock;
+- break reminders;
+- rules and focus mode: "this app is not allowed" and "will be closed";
+- confirmations of bonus time;
+- a screenshot by a parent (`screenshots.notify_user`);
+- each message from Home Assistant.
 
 ## My time
 
-A user with a time limit finds **My time...** in the right-click menu. It opens a
-page in the browser with their own figures: what is left today and this week,
-the day as a bar (open, outside the hours, bedtime), when bedtime is, the
-programs and websites that have a limit of their own with what is used of it,
-what was closed lately and why, and the last seven days. The page is also where
-more time is asked for, and where a code is typed (below).
+A user with a time limit finds **My time...** in the right-click menu. It opens a page in the browser with the figures of that user:
 
-It works like "My activity" of workplace mode: the page is served on
-`127.0.0.1` only, and the link the tray opens is made for the session it was
-asked from - it names nobody, works for eight hours and is taken out of the
-address bar at once. Switch it off with `time_limits.my_time: false`; its port
-is `time_limits.my_time_port` (47393).
+- the time left today and this week;
+- the day as a bar: open, outside the hours, bedtime;
+- the time of the bedtime;
+- the programs and websites with their own limit, and how much of it the user used;
+- what the service closed recently, and why;
+- the last seven days.
+
+On this page, the user can also ask for more time and type a code (see below).
+
+The page works like the "My activity" page of workplace mode. The service supplies the page on `127.0.0.1` only. The link from the tray icon is for the session that asked for it. The link names nobody, works for eight hours, and the page removes it from the address bar immediately.
+
+To switch off the page, set `time_limits.my_time: false`. Its port is `time_limits.my_time_port` (47393).
 
 ## Why was it closed?
 
-When a rule or focus mode closed a program or a tab, the menu has **Why was it
-closed?** with the last five such moments, newest first - "16:42 youtube.com:
-Your daily time for YouTube (30 min) is used up." The same list is on the "My
-time" page and, for a parent, in the attributes of the user's *activity* sensor
-in Home Assistant (`closed`).
+When a rule or focus mode closed a program or a tab, the menu shows **Why was it closed?**. It lists the last five closures, the newest first. Example: "16:42 youtube.com: Your daily time for YouTube (30 min) is used up."
+
+The "My time" page shows the same list. In Home Assistant, a parent finds it in the `closed` attribute of the *activity* sensor of the user.
 
 ## Codes for more time
 
-For when Home Assistant cannot be reached - on a trip, during an outage - a
-parent can keep a secret per amount in any authenticator app (Google
-Authenticator, Aegis, 2FAS ...):
+Use codes when Home Assistant is not available, for example on a trip or during an outage. A parent keeps one secret for each number of minutes in an authenticator app (Google Authenticator, Aegis, 2FAS and others).
+
+To make a secret, run this command:
 
 ```
 pcmole.exe offline-code --minutes 30
 ```
 
-prints a new secret, the line for `time_limits.offline_codes` in `config.yaml`
-and what to enter in the app. The child opens "My time" and types the six
-digits the app shows; the service checks them without a network and adds the
-minutes of the secret the code belongs to. Each code works once and for about
-two minutes (`valid_seconds`); five wrong codes and none is taken from that
-user for ten minutes. Nothing is granted - and the code is not used up - while
-bedtime, the allowed hours or a pause keep the user off. Home Assistant sees
-the events `offline_code_used` and `offline_code_refused`.
+The command shows a new secret, the line for `time_limits.offline_codes` in `config.yaml`, and the data for the app.
+
+The user opens "My time" and types the six digits that the app shows. The service checks the digits without a network and adds the minutes of that secret.
+
+- Each code works once and for about two minutes (`valid_seconds`).
+- After five wrong codes, the service accepts no code from that user for ten minutes.
+- While the bedtime, the allowed hours or a pause stop the user, the service gives no time. The code then stays unused.
+- Home Assistant gets the events `offline_code_used` and `offline_code_refused`.
 
 ## Language
 
-Everything the icon, its menu, the notifications and the "My time" page say is
-in the language set with `language:` in `config.yaml` (`en`, `hu`, `de`, `fr`,
-`es`). Single texts can be replaced under `messages:`; the names of the texts
-and their placeholders are in `pcmole/messages.py`.
+The icon, its menu, the messages and the "My time" page use the language of `language:` in `config.yaml`: `en`, `hu`, `de`, `fr` or `es`. To replace a text, use `messages:`. `pcmole/messages.py` contains the names of the texts and their placeholders.
 
 ## Workplace mode
-With `mode: workplace` ([WORKPLACE.md](WORKPLACE.md)) the icon says whether
-work activity is recorded instead of how much time is left, and it cannot be
-switched off (`agent.tray_icon: false` is ignored):
-- **violet**: activity is recorded; **slate blue**: not now (outside the work
-  hours, or the account is not recorded); grey: not connected.
-- **Menu**: the status line, **My activity...** (opens the employee's own
-  figures in the browser) and **What is recorded** (shows the notice). Nothing
-  about time limits.
-- **Notice**: a balloon with `workplace.notice` at the first logon of every
-  day, and again whenever the text changes (remembered in
-  `%LOCALAPPDATA%\PC Mole\notice.json`).
 
-## Asking for more time
-When the service offers it (a user with a time limit, and
-`time_limits.time_requests.enabled`), the right-click menu has **Ask for more
-time** with one entry per configured amount ("15 minutes", "30 minutes",
-"1 hour"). Picking one sends the request to the service, which raises the
-`time_requested` event in Home Assistant; the parent's answer (approved,
-denied, or "ask again later" when the cooldown or the daily maximum applies)
-comes back as an ordinary notification. The entry is not shown for users
-without a limit, when requests are switched off, or while the agent has no
-connection to the service. A second click within five seconds is not sent
-again; how often a child may ask is decided by the service
-(`cooldown_minutes`, `max_per_day`).
+With `mode: workplace` ([WORKPLACE.md](WORKPLACE.md)), the icon shows if the service records the work activity, not the time left. The employee cannot switch it off: the service ignores `agent.tray_icon: false`.
 
-## Behaviour
-- A left-click pops the current status as a balloon; a right-click opens the
-  menu (status line, "Time remaining", and "Ask for more time" when offered).
-- The icon comes back by itself when Explorer restarts or was not ready yet at
-  logon (the agent listens for the taskbar being created and retries every
-  10 seconds while the icon is missing).
-- The icon turns green ("Connected", then the status line) as soon as the
-  service is reached, also after a reconnect or when the agent was restarted.
-- Balloons that arrive together are shown one after the other (a few seconds
-  each), never one replacing the other.
-- A notification that cannot be shown as a balloon (no icon at that moment, or
-  `agent.tray_icon: false`) is shown as a message box instead. Message boxes
-  open on their own thread, at most three at a time, so an unanswered one never
-  stops the agent from locking the screen or closing an app. A box nobody
-  answers closes by itself after two minutes (five for the last warning).
-- **Warnings that cannot be missed.** Windows keeps balloons off the screen
-  during a full-screen game or video, in presentation mode and with "do not
-  disturb" on; they only land in the notification centre. A *warning* (time
-  running out, the grace period before logoff, an app about to be closed) is
-  then also shown as a message box on top of the game. It does not take the
-  keyboard away from the game; only the last warning before a logoff is
-  system-modal. Plain information (a break reminder, "a screenshot was taken")
-  stays a quiet balloon. The agent tells the service how each notification
-  reached the user (balloon, box, quiet, none).
-- The agent behind the icon also carries out the **display** switch from Home
-  Assistant (monitor off / on for this seat); nothing is shown for it.
-- The tray icon is display-only. It has **no Exit item** for the monitored user
-  (see [SECURITY.md](SECURITY.md)); closing or killing the agent does not grant
-  time and the service relaunches it.
-- Disable it per PC with `agent.tray_icon: false`, or disable the whole agent
-  with `agent.enabled: false` (activity stats, presence signals, URL tracking,
-  rules enforcement, volume and screenshots then stop, but time limits and
-  telemetry continue).
+- **Color**: **violet** when the service records the activity, and gray when the agent is not connected. **Slate blue** means no record now: outside the work hours, or for an account that the service does not record.
+- **Menu**: the status line, **My activity...** and **What is recorded**. **My activity...** opens the figures of the employee in the browser. **What is recorded** shows the notice. The menu shows nothing about time limits.
+- **Notice**: a balloon with `workplace.notice` at the first sign-in of each day, and again when the text changes. The agent keeps the state in `%LOCALAPPDATA%\PC Mole\notice.json`.
+
+## Requests for more time
+
+The right-click menu shows **Ask for more time** when the service offers it: for a user with a time limit, and with `time_limits.time_requests.enabled`. The menu has one entry for each configured number of minutes ("15 minutes", "30 minutes", "1 hour").
+
+1. The user selects an entry.
+2. The agent sends the request to the service.
+3. The service fires the `time_requested` event in Home Assistant.
+4. The answer of the parent comes back as a normal message: approved, denied, or "ask again later".
+
+"Ask again later" comes when the wait time or the daily maximum applies. The menu does not show the entry for a user without a limit or when requests are off. It also does not show it while the agent has no connection to the service.
+
+The agent does not send a second click in five seconds again. The service decides how often a user can ask (`cooldown_minutes`, `max_per_day`).
+
+## Behavior
+
+- **Clicks**: a left click shows the current status as a balloon. A right click opens the menu: the status line, "Time remaining", and "Ask for more time" when the service offers it.
+- **Explorer**: the icon comes back automatically when Explorer restarts, or when Explorer was not ready at the sign-in. The agent watches for the taskbar, and tries again every 10 seconds while the icon is missing.
+- **Connection**: the icon becomes green ("Connected", then the status line) when the agent reaches the service. This also occurs after a new connection or a restart of the agent.
+- **Order of balloons**: balloons that arrive together show one after the other, for a few seconds each. No balloon replaces an other balloon.
+- **Message boxes**: if the agent cannot show a balloon (no icon at that time, or `agent.tray_icon: false`), it shows a message box. Each message box opens on its own thread, with at most three at a time. Thus an unanswered box never stops the agent from a lock of the screen or a closure of an app. An unanswered box closes automatically after two minutes, or after five minutes for the last warning.
+- **The display switch**: the agent also does the **display** switch of Home Assistant (monitor off or on for this seat). The icon shows nothing for it.
+- **No Exit item**: the tray icon only shows data. It has **no Exit item** for the limited user (see [SECURITY.md](SECURITY.md)). If the user closes or ends the agent, the user gets no time, and the service starts the agent again.
+- **Switch off**: to switch off the icon on a PC, set `agent.tray_icon: false`. To switch off the full agent, set `agent.enabled: false`. Then the activity statistics, the presence signals, the website reads, the rules, the volume and the screenshots stop. The time limits and the PC data continue.
+
+### Warnings during games and videos
+
+Windows keeps balloons off the screen during a full-screen game or video, in presentation mode and with "do not disturb". These balloons go only to the notification center.
+
+- **A warning** then also shows as a message box above the game. Examples: the time ends, the grace period before a sign-out, an app that the agent will close. The box does not take the keyboard from the game. Only the last warning before a sign-out is system-modal.
+- **Plain information** (a break reminder, "a screenshot was taken") stays a quiet balloon.
+
+The agent tells the service how each message reached the user: balloon, box, quiet or none.
 
 ## Requirements
-`pywin32` (installed via `requirements-windows.txt`). If it is missing the tray
-degrades to a no-op and warnings fall back to a system message box.
+
+The tray icon needs `pywin32` (from `requirements-windows.txt`). Without it, the tray icon does nothing, and the warnings show as a system message box.
 
 ## Troubleshooting
-The agent writes its log to `%LOCALAPPDATA%\PC Mole\logs\agent-<session>.log`
-in the user's own profile (`tray icon added`, `connected to service`, which
-now-playing source is used). Window titles, web addresses and the text of
-commands are not written to it at the normal log level. `pcmole-agent.exe` is
-started by the service with a one-time token; started by hand it logs
-"launched without session/token environment" and exits. The agent proves it
-knows that token, and only accepts a service that proves the same (the token
-itself is never sent); "cannot prove it is the service" in the log means
-something else answered on the agent port. An agent whose service has ended
-(the service process is watched) exits by itself; a new service starts its
-own.
 
-If the agent's activity sampling stops for a minute (a call into another
-program - the media controls, a browser - never returned), the agent logs
-"no activity sample completed" and exits; the service starts a fresh one
-within seconds. Reading a browser's address bar has its own 20-second limit:
-a browser that does not answer is given up on, and after three such cases (or
-twenty failed reads in a row) the agent takes websites from window titles for
-ten minutes, then tries again - for twice as long after each streak that did
-not end, up to four hours.
+The agent writes its log to `%LOCALAPPDATA%\PC Mole\logs\agent-<session>.log` in the profile of the user. Examples of entries: `tray icon added`, `connected to service`, and the source of the media information. At the normal log level, the log contains no window titles, no web addresses and no command text.
 
-Requests from the service (close an app, lock, volume, a screenshot) are
-carried out one after the other on a thread of their own. Only one screenshot
-is taken at a time (another request meanwhile is answered "busy"), at most
-3840 pixels wide.
+- **Start by hand**: the service starts `pcmole-agent.exe` with a one-time token. If you start it by hand, it logs "launched without session/token environment" and ends.
+- **Token check**: the agent proves that it knows the token, and accepts only a service that proves the same. The token itself never goes over the connection. The log entry "cannot prove it is the service" means that a different program answered on the agent port.
+- **End of the service**: the agent watches the service process. When the service ends, the agent ends. A new service starts its own agents.
+
+If the activity samples of the agent stop for a minute, the agent logs "no activity sample completed" and ends. The cause is a call into a different program (the media controls, a browser) that never returned. The service starts a new agent in a few seconds.
+
+The read of the address bar of a browser has its own limit of 20 seconds. The agent stops waiting for a browser that does not answer. After three such cases, or after twenty failed reads in sequence, the agent takes the websites from the window titles for ten minutes. Then it tries again. After each series that did not end, the time doubles, up to four hours.
+
+The agent does the requests of the service (close an app, lock, volume, a screenshot) one after the other, on a separate thread. It takes only one screenshot at a time, at most 3840 pixels wide. A second request in that time gets the answer "busy".

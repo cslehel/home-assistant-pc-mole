@@ -1,368 +1,258 @@
 # Home Assistant PC Mole
 
+PC Mole connects a Windows PC to Home Assistant. It has two parts:
+
+- **The service** (`pcmole.exe`) runs on the PC as a Windows service. It counts the screen time of each user and applies the time limits.
+- **The integration** (`custom_components/pcmole`) shows the PC in Home Assistant as a device with entities, actions and device triggers.
+
+PC Mole also works on a PC with multiseat software (**ASTER** or **Hydra Multi-Seat**). On such a PC, each seat has its own session, and the service controls each session separately.
+
+The [terms](docs/TERMS.md) document gives the meaning of the terms in this README and in all other documents.
+
 > [!WARNING]
-> **Experimental.** The Windows program (`pcmole.exe`, `pcmole-agent.exe`) and
-> the Home Assistant integration are early, experimental releases. Settings,
-> entities and behaviour can still change from one version to the next. Use
-> them at your own risk:
->
-> - The service runs as SYSTEM. It logs users off, can shut the PC down and
->   blocks logins by changing the logon hours of Windows accounts. Keep an
->   administrator account that PC Mole does not manage, so that a fault cannot
->   lock you out. `pcmole.exe unblock-all` (as administrator) or uninstalling
->   gives every account its logins back.
-> - The executables are not code-signed, so SmartScreen or antivirus software
->   may warn about them (see the [antivirus guide](docs/ANTIVIRUS.md)).
-> - It is a parental-control tool, not a security product: someone with an
->   administrator account or physical access to the PC can get around it.
-> - It comes without any warranty (see [LICENSE](LICENSE)).
+> - **Keep an administrator account that PC Mole does not control.** The service can sign out users, shut down the PC and block the sign-in of accounts. If a fault occurs, use this account to get access.
+> - **If an account cannot sign in, run `pcmole.exe unblock-all` as an administrator.** When you uninstall PC Mole, all accounts can sign in again.
+> - **Do not use PC Mole as a security product.** It is a parental control tool. A person with an administrator account or with physical access to the PC can stop it.
+> - **Expect changes.** PC Mole is experimental. Settings, entities and behavior can change from one version to the next.
+> - **If SmartScreen or an antivirus program shows a warning, read the [antivirus guide](docs/ANTIVIRUS.md).** The executables have no code signature.
+> - **Use PC Mole at your own risk.** It comes without a warranty (see [LICENSE](LICENSE)).
 
-A Python **Windows service** plus a **Home Assistant integration** that connect a
-PC to **Home Assistant**. It enforces per-user screen-time limits (daily, weekly, bedtime, per app and
-per website), blocks logins when time runs out, knows whether somebody is
-really sitting at each seat, and publishes rich PC telemetry, hardware sensor
-readings, power controls and activity statistics (gaming vs. browsing, per
-website, now playing).
+## Modes
 
-It is built for machines running multiseat software - **ASTER** or **Hydra
-Multi-Seat** - where several users are logged in and active at the same time:
-every Windows session (seat) is tracked and limited independently.
+PC Mole has two modes:
 
-A second mode, **workplace mode** (`mode: workplace`), turns it into activity
-statistics for employees instead: time at work programs and websites and at
-other ones, idle and away time - nothing limited, no screenshots, no window
-titles or page addresses, a tray icon that always says so, and a page where
-everybody sees their own figures. See [docs/WORKPLACE.md](docs/WORKPLACE.md).
+- **Parental mode** (the default). The service applies time limits to the limited users.
+- **Workplace mode** (`mode: workplace`). The service records the time of each employee at work programs and websites. It applies no limits, takes no screenshots and records no window titles. See [WORKPLACE.md](docs/WORKPLACE.md).
 
-> **Platform:** the service runs on Windows 10/11. The code imports and its
-> full test suite runs on any OS, but session control, login blocking and the
-> tray agent are Windows-only.
+## What PC Mole does in parental mode
 
----
+### Time limits
 
-## What it does
+For each limited user, you can set these time limits:
 
-### Time control (per user, per seat)
-- **Daily** budgets with different limits for weekdays / weekends / individual
-  days, an optional **weekly** budget, and **rollover** of unused minutes (with
-  a cap).
-- **Allowed-hours** windows (e.g. only 07:00–20:00, wrapping past midnight) and
-  a separate **bedtime** schedule that can be extended from Home Assistant and
-  auto-extends while a parent is home.
-- **Sign-in hours** (`sign_in_hours: 07:00-20:00`): signing in is blocked
-  outside them, and at their end the user is warned and **signed out**, even
-  when running out of minutes only locks. The start and the end can be changed
-  from Home Assistant.
-- Warnings shown in the user's tray before time runs out, a grace countdown,
-  then **log off**, **lock**, or **shut down** (configurable per user).
-- **Login blocking** when out of time or outside allowed hours, via the
-  account's logon-hours (default), the account-disabled flag, or logoff-only.
-- **Per-app / per-website limits and blocklists** ("30 min of YouTube on
-  weekdays", "five hours of games a week", "Roblox only 16:00–19:00", "never
-  TikTok"): the offending app or browser tab is closed, with a warning first.
-  Rules can be made and changed from Home Assistant as well as in the
-  configuration file.
-- **Focus / homework mode**: for a period only allow-listed apps and sites are
-  permitted (optionally on a schedule); homework time can be free of the budget.
-- **Earn minutes**: reward buttons ("Homework done → +30 min") with a daily cap,
-  and an add-minutes input for automations.
-- **Ask for more time**: the child asks from the tray icon's menu; the parent
-  approves or denies from Home Assistant, for example from a phone
-  notification.
-- **Profiles**: named sets of limits, allowed hours and bedtimes ("holiday",
-  "exams") to switch between from Home Assistant, per child or for everyone -
-  or by the calendar (`profile_schedule`: the holidays, the weekends).
-- **A pause that ends by itself**: "off until dinner is over" - access is
-  paused for some minutes or until a time, and comes back without anybody
-  having to remember.
-- **Weekly summary**: last week's total, minutes per day, top apps, games and
-  websites, and how often time ran out.
-- **Parent PIN**: Home Assistant can only *loosen* limits after the PIN was
-  entered (or passed inline in a command). Tightening never needs it.
-- Days, allowed hours and bedtimes are tied to a **fixed time zone**: the one
-  set in `time_limits.time_zone` or, without it, the zone the service first
-  ran in (remembered), so changing the PC's time zone moves no day boundary.
-  After moving to another zone, set `time_limits.time_zone`.
-- Everything is controllable live from Home Assistant, and all limits, usage,
-  overrides and bonus minutes survive restarts (stored in SQLite).
+- **Daily limit**: one limit for weekdays, one for the weekend, or one for each day. Unused minutes can go to the next day (`rollover_max_minutes`).
+- **Weekly limit**.
+- **Allowed hours**: for example, 07:00-20:00. A period can continue after midnight.
+- **Sign-in hours** (`sign_in_hours`): outside these hours, the user cannot sign in. At their end, the service signs the user out.
+- **Bedtime**: a parent can extend it from Home Assistant. It also extends automatically while a parent is at home.
+- **Rules for apps and websites**: a daily or weekly limit, allowed hours, or a full block. Examples: "30 minutes of YouTube on weekdays", "never TikTok".
 
-### Presence without a webcam
-Idle detection combines keyboard/mouse idle with **game-controller input**,
-**audio playback**, **full-screen video / games that keep the display on**,
-**now-playing** media, the **monitor's power state**, the **screensaver** and
-Windows' own **user-presence** verdict into `active` / `passive` / `idle` /
-`away` per seat. A child watching a film is not idle; a PC with its monitor
-asleep is. See [docs/PRESENCE.md](docs/PRESENCE.md).
+Before the time ends, the tray icon shows warnings. After the grace period, the service signs the user out, locks the session or shuts down the PC (the `action` setting). Then it blocks the sign-in of the user until the user has time again.
 
-### Wellbeing
-**Break reminders** (the 20-20-20 rule) as tray balloons after continuous
-screen use, per user, with a switch in Home Assistant. A pause without input
-of `duration_seconds` (20 s by default; a film playing does not count as a
-pause) or the PC sleeping starts the count anew.
+### More control from Home Assistant
 
-### PC telemetry
-CPU / memory / swap / per-disk usage and free space, disk and network I/O
-rates, GPU load / memory / temperature / power, battery, uptime, process count,
-**top processes by CPU and memory**, IP and MAC, **USB devices and removable
-drives**, **printer status**, **Windows Update status** (pending updates,
-reboot required, check / install buttons), plus which users are logged in and
-whether anyone is actively using the PC.
+- **Bonus minutes** and **reward buttons** ("Homework done: +30 minutes"), with a daily maximum.
+- **Requests for more time**: the user asks from the tray icon. A parent accepts or refuses the request in Home Assistant.
+- **Focus mode**: for a period, only the apps and websites on a list are allowed. Focus mode can also follow a schedule.
+- **Pause**: the user cannot use the PC for some minutes or until a time. The pause ends automatically.
+- **Profiles**: named sets of time limits, for example "holiday" or "exams". A parent selects a profile, or a calendar (`profile_schedule`) selects it.
+- **Parent PIN**: Home Assistant must send the PIN before it gives a limited user more time. Less time never needs the PIN.
+- **Weekly summary**: the total of last week, the minutes of each day, and the top apps, games and websites.
 
-### Hardware sensors
-CPU / GPU / motherboard temperatures, fan speeds, power and voltages via
-**LibreHardwareMonitor** (in-process DLL, or its web server). Storage SMART
-data is polled infrequently so it never costs anything noticeable.
+The service keeps all limits, minutes and changes in a database on the PC. A restart of the PC or of the service does not change them.
 
-### Power & remote control
-Shut down, reboot, sleep, hibernate, cancel a pending shutdown, lock all
-sessions, **Wake-on-LAN** (this PC can wake others), broadcast a message to
-everyone, log off / lock / message an individual user, **volume and mute per
-user**, **turn a seat's display off and on**, **launch / close apps** in a
-user's session, and run your own custom commands (as SYSTEM or inside a
-user's desktop).
+### Presence
 
-### Activity statistics (lightweight)
-Time spent **gaming** vs. **browsing**, the current app, website and
-**now-playing** title, top apps, top websites and per-category time (video /
-social / education / …), with a 7-day history. Reading the active browser tab
-is done read-only through UI Automation, throttled to only run when the
-foreground window changes.
+The service finds out if a person is at each seat. It uses no camera. It uses these signals:
 
-### Privacy-gated screenshots
-Optional, off by default: a parent can request a **screenshot** of a child's
-screen from Home Assistant (a `camera` entity). PIN-gated, the child is told,
-and parent accounts are never captured. See `screenshots:` in the config.
+- keyboard, mouse and game controller input;
+- audio, full-screen video and media that plays;
+- the power state of the monitor and the screen saver;
+- the presence state that Windows reports.
 
-### Workplace mode (employee activity statistics)
-`mode: workplace` switches parental control off and records, per employee and
-day, the time at the declared **work** programs and websites, at **other**
-ones, and idle, away and locked time - only within the work hours, and never
-for excluded accounts. Window titles and page addresses are dropped in the
-employee's own session; no screenshots are taken. The tray icon always shows
-that activity is recorded (with a daily notice), and **My activity** in its
-menu opens the employee's own figures from a page served on `127.0.0.1` only.
-Check the law where the PC is first (GDPR in the EU). See
-[docs/WORKPLACE.md](docs/WORKPLACE.md).
+The result for each seat is `active`, `passive`, `idle` or `away`. For example, a user who watches a film is `passive`, not `idle`. See [PRESENCE.md](docs/PRESENCE.md).
 
-### Home Assistant integration
-A **PC Mole integration** for Home Assistant (HACS-installable, UI setup, the
-PC is discovered on the LAN) that talks to the PC's **local REST/WebSocket
-API** directly: every entity, a full set of **actions**
-(`pcmole.add_minutes`, `pcmole.focus`, `pcmole.set_limit`, `pcmole.notify`,
-...) with a device picker, native **device triggers** ("Kevin ran out of
-time", "left the seat", "is due for a break", ...) and `pcmole_event` bus
-events. With several PCs there is a virtual **"all PCs"** roll-up device and
-optional **shared budgets** across PCs (one limit for all of them, bonus
-minutes and bedtime extensions included). The service also has a
-**setup/status page** and **hot reload** of the configuration file. See
-[docs/HOMEASSISTANT.md](docs/HOMEASSISTANT.md) and [docs/API.md](docs/API.md).
+### Break reminders
 
-### Tray icon
-Each logged-in user gets a system-tray icon showing the connection state and
-time left today, with tray balloon warnings. From it a child opens **My time**
-- a page with what is left today and this week, the day's open hours, the rules
-with their limits, and *why something was closed* - asks for more time, or types
-a **code** a parent read out from an authenticator app when Home Assistant
-cannot be reached. Everything a child is shown is available in English,
-Hungarian, German, French and Spanish, or in a family's own words. See
-[docs/TRAY.md](docs/TRAY.md).
+After 20 minutes of screen use, the tray icon tells the user to look away for 20 seconds (the 20-20-20 rule). `config.yaml` sets the times. A parent can switch the reminders on or off for each user in Home Assistant.
+
+### PC data
+
+The service sends this data to Home Assistant:
+
+- CPU, memory and disk use, disk and network speed, GPU load and temperature, battery and uptime;
+- the top processes by CPU and by memory;
+- the IP address, the MAC address, the USB devices, the removable drives and the printers;
+- the status of Windows Update, with buttons to check for updates and to install them;
+- the users that are signed in, and if a person uses the PC now;
+- with LibreHardwareMonitor: temperatures, fan speeds, power and voltages of the CPU, GPU and motherboard.
+
+### Control
+
+From Home Assistant, you can:
+
+- shut down, restart, put to sleep or hibernate the PC, and cancel a shutdown;
+- lock all sessions, or sign out or lock one user;
+- send a message to all users or to one user;
+- set the volume of each user, and switch the display of a seat off and on;
+- start and close apps in the session of a user;
+- run your own commands, as LocalSystem or in the session of a user;
+- wake other PCs with Wake-on-LAN.
+
+### Activity statistics
+
+The service records the time at games and at websites, the current app and website, and the media that plays. It also keeps the top apps, the top websites and the time in each category (video, social, education and others) for 7 days.
+
+To find the website, the agent reads the address bar of the browser with UI Automation. It only reads, and only when the window in front changes.
+
+### Screenshots
+
+A parent can ask for a screenshot of the screen of a limited user. This function is off by default. When it is on, the parent PIN is necessary, the user gets a message, and the service never takes screenshots of parents. See `screenshots:` in [config.example.yaml](config.example.yaml).
+
+### Tray icon and the "My time" page
+
+Each user gets a tray icon. It shows the connection state and the time that is left today. From the tray icon, a limited user can:
+
+- open the **My time** page: the time left, the open hours, the rules, and why the service closed an app;
+- ask for more time;
+- type a **code** for more time that a parent reads from an authenticator app. This works also when Home Assistant is not available.
+
+The texts for the user are in English, Hungarian, German, French or Spanish. A family can also write its own texts. See [TRAY.md](docs/TRAY.md).
 
 ### Tamper resistance
-The monitored (standard) user cannot stop, pause, disable or delete the service
-to escape their limit; administrators keep full control. A **tamper warning**
-per child tells Home Assistant when the agent was killed or went silent, sent
-forged reports, or the PC's clock or time zone was changed, and a **service
-problem** sensor reports when the service itself is not working properly. A
-**Monitored account is an administrator** sensor says when a child's account
-is in the Administrators group, which would let it stop PC Mole. The
-local API can be closed to the other users of the PC with a read-only token,
-kept apart from configuration changes with an admin token and served over
-HTTPS, and a code-signed copy only updates itself to a newer release signed by
-the same publisher. With `agent.required` a seat whose agent is kept away is
-locked instead of staying usable. The service backs its database up every day
-and restores it when it is found corrupt, ends and restarts itself when its
-main loop hangs, and tells Home Assistant - as a repair with what to do - when
-`config.yaml` stops loading, a monitored account is an administrator or
-tampering is suspected. See
-[docs/SECURITY.md](docs/SECURITY.md).
 
----
+A limited user with a standard account cannot stop, pause or delete the service. Administrators keep full control. The service tells Home Assistant when:
 
-## How it fits together
+- a user ended or stopped the agent, the agent sent false reports, or a user changed the clock or the time zone;
+- the service itself does not work correctly;
+- `config.yaml` does not load;
+- the account of a limited user is an administrator account.
+
+Home Assistant shows each of these as a repair, with the steps to do. For all protections, see [SECURITY.md](docs/SECURITY.md).
+
+## How the parts work together
 
 ```
-Home Assistant                 pcmole service (LocalSystem, session 0)
-  PC Mole integration ◄─ WS/REST ─►│  time accounting · rules · presence · login block
-  (entities, actions,              │  telemetry · hardware sensors · power
-   triggers, events,               │  entity catalog · local API + setup page
-   all-PCs roll-up)                │  shared budgets (other PCs' usage via HA)
+Home Assistant                   pcmole service (LocalSystem, session 0)
+  PC Mole integration ◄─ WS/REST ─►│  time counting · rules · presence · sign-in block
+  (entities, actions,              │  PC data · hardware sensors · power
+   device triggers, events,        │  entity catalog · local API and setup page
+   "All PCs" roll-up)              │  shared budgets (usage of the other PCs, through Home Assistant)
                                    │
-                                   └─ localhost socket ─► per-session agents
-                                    (one per seat, run as that user)
-                                    foreground · idle · controller · display state
-                                    audio/volume · URL · now playing · tray
-                                    close app/tab · screenshot (on request)
+                                   └─ socket on 127.0.0.1 ─► one agent in each session
+                                      (runs as the user of the session)
+                                      window in front · idle time · controller · display state
+                                      audio and volume · website · media · tray icon
+                                      close an app or a tab · screenshot (on request)
 ```
 
-The service runs as **LocalSystem** so it can query user tokens, log sessions
-off and change account logon hours. It cannot see a user's desktop, so for each
-active seat it launches a small **agent** in that user's session. The agent
-reports activity over `127.0.0.1` (authenticated with a per-launch token) and
-shows the tray icon. The agent has no enforcement power: killing it just makes
-the service relaunch it, and time keeps counting either way.
+The service runs as LocalSystem. Thus it can start programs in the sessions of users, sign out users and change the logon hours of accounts. It cannot see the desktop of a user, so it starts an agent in each session.
 
-**Home Assistant is a remote control, not a dependency.** Time counting,
-warnings, log-off and login blocking all run locally in the service and are
-persisted on the PC. If the network or Home Assistant goes down,
-limits keep being enforced, entities show as *unavailable* instead of stale,
-and everything resyncs automatically on reconnect. Commands and events from
-during the outage are deliberately not replayed. Details in
-[docs/HOMEASSISTANT.md](docs/HOMEASSISTANT.md#what-happens-when-the-connection-to-home-assistant-drops).
+The agent reports the activity of its session to the service over `127.0.0.1`, with a token for each start. The agent applies no limits itself. If a user ends the agent, the service starts it again, and the time continues to count.
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full design and
-[docs/MULTISEAT.md](docs/MULTISEAT.md) for ASTER and Hydra Multi-Seat specifics.
+**PC Mole does not need Home Assistant to apply the limits.** The service counts the time and blocks the sign-in on the PC itself. If Home Assistant or the network is not available, the limits continue. When the connection comes back, Home Assistant gets the current state. See [HOMEASSISTANT.md](docs/HOMEASSISTANT.md).
 
----
+For the full design, see [ARCHITECTURE.md](docs/ARCHITECTURE.md). For ASTER and Hydra Multi-Seat, see [MULTISEAT.md](docs/MULTISEAT.md).
 
-## Install (Windows)
+## Install the service on Windows
 
-**Standalone version (recommended): no Python needed.**
+You need Windows 10 or 11 (64-bit). Use the standalone version. It needs no Python installation.
 
-1. Download `pcmole-<version>-windows-x64.zip` from the
-   [Releases](https://github.com/cslehel/home-assistant-pc-mole/releases) page.
-   Before extracting, right-click the zip, choose **Properties**, tick
-   **Unblock** and click OK.
-2. Extract it and double-click **install.cmd**, then allow the administrator
-   prompt. The first run creates `C:\ProgramData\PC Mole\config.yaml` and opens
-   it in Notepad.
-3. Enable the local API (see below) and enter your users, save, and double-click
-   **install.cmd** again. The program is copied to `C:\Program Files\PC Mole`,
-   the service is installed with tamper resistance (see
-   [docs/SECURITY.md](docs/SECURITY.md)) and started.
+1. Download `pcmole-<version>-windows-x64.zip` from the [Releases](https://github.com/cslehel/home-assistant-pc-mole/releases) page.
+2. Right-click the zip file, select **Properties**, tick **Unblock** and click **OK**.
+3. Extract the zip file and double-click **install.cmd**.
+4. Allow the administrator prompt.
+5. In Notepad, enter your users in `C:\ProgramData\PC Mole\config.yaml` and save the file.
+6. Double-click **install.cmd** again.
 
-The zip is built from this repository's source on GitHub Actions by the
-[build workflow](.github/workflows/build.yml) when a version is tagged
-([release workflow](.github/workflows/release.yml)); nothing in a release is
-built by hand, and the Home Assistant integration contains no executables.
+The installer copies the program to `C:\Program Files\PC Mole`, installs the service with tamper resistance and starts it. At the end, it shows the token for Home Assistant.
 
-Upgrade by running the new version's **install.cmd**; settings and statistics
-are kept. Uninstall with **uninstall.cmd**, which gives every managed user their
-logon rights back. Commands such as
-`"C:\Program Files\PC Mole\pcmole.exe" check-config` are listed by
-`pcmole.exe help`.
+GitHub Actions builds the zip file from the source code of this repository ([build workflow](.github/workflows/build.yml), [release workflow](.github/workflows/release.yml)). Nobody builds a release by hand. The integration contains no executables.
 
-**Python install (alternative, for development):**
+- **To update**, run **install.cmd** of the new version. Or use the "PC Mole update" entity in Home Assistant. The settings and the statistics stay.
+- **To uninstall**, run **uninstall.cmd**. All accounts can sign in again.
+- **To see all commands**, run `"C:\Program Files\PC Mole\pcmole.exe" help`.
 
-```powershell
-pip install -r requirements-windows.txt
-python -m pcmole init-config
-python -m pcmole setup-api                   # elevated: the API for Home Assistant (token + HTTPS)
-notepad "%ProgramData%\PC Mole\config.yaml"     # set your users
-python -m pcmole check-config
-python -m pcmole run                          # try it in the foreground (Ctrl+C to stop)
-python -m pcmole install                      # elevated prompt: install + tamper resistance
-python -m pcmole start
-```
+For the Python install and for all details, see [INSTALL.md](docs/INSTALL.md).
 
-Both variants use the same configuration and data in `C:\ProgramData\PC Mole`,
-and the standalone installer can take over an existing Python-based service.
-See [docs/INSTALL.md](docs/INSTALL.md) for details.
+## Connect the PC to Home Assistant
 
-## Connect it to Home Assistant
+You need Home Assistant 2024.3 or later.
 
-Home Assistant reaches the PC through the **PC Mole integration** and the
-PC's local API. The standalone installer sets the API up (token, HTTPS, the
-firewall rule) and shows the token at the end. With a Python install:
+1. In Home Assistant, open **Settings → Marketplace** and install **PC Mole**. Before Home Assistant 2026.11, use **HACS**.
+2. If PC Mole is not in the list, add this repository as a custom repository of the type *Integration*:
 
-```powershell
-# on the PC (elevated): API on, token and HTTPS written into config.yaml, service restarted
-python -m pcmole setup-api
-New-NetFirewallRule -DisplayName "PC Mole API" -Direction Inbound -Protocol TCP -LocalPort 47392 -Action Allow -Profile Private
-```
+   [![Open your Home Assistant instance and open this repository.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=cslehel&repository=home-assistant-pc-mole&category=integration)
 
-In Home Assistant, install **PC Mole** from the **Marketplace** (Settings →
-Marketplace; HACS is built into Home Assistant since 2026.11) or, on an older
-release, from **HACS**. Until PC Mole is listed there, add this repository
-first as a custom repository of the type *Integration*:
+3. Restart Home Assistant.
+4. Open **Settings → Devices & services**. The PC shows as *Discovered*.
+5. Click **Add** and enter the token.
 
-[![Open your Home Assistant instance and open this repository.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=cslehel&repository=home-assistant-pc-mole&category=integration)
+Home Assistant then shows the PC as a device with all its entities, the `pcmole.*` actions and the device triggers. If you do not use the Marketplace or HACS, copy `custom_components/pcmole/` to `config/custom_components/`.
 
-Or copy `custom_components/pcmole/` into `config/custom_components/`. Restart,
-then Settings → Devices & services: the PC is listed as *Discovered*; enter the
-token. A device with every entity appears, plus `pcmole.*` actions and device
-triggers. The integration needs Home Assistant 2024.3 or newer.
+The standalone installer opens the local API for Home Assistant: it writes the token, the HTTPS certificate and the firewall rule. For the Python install, see [INSTALL.md](docs/INSTALL.md).
 
-See [docs/HOMEASSISTANT.md](docs/HOMEASSISTANT.md) for the setup, the entity
-list, the actions, example dashboard cards and automations.
-
-For antivirus / SmartScreen false positives and how to ship a signed build, see
-[docs/ANTIVIRUS.md](docs/ANTIVIRUS.md).
-
----
+For the entities, the actions, dashboard cards and automations, see [HOMEASSISTANT.md](docs/HOMEASSISTANT.md).
 
 ## Configuration
 
-A fully commented example is in [`config.example.yaml`](config.example.yaml).
-The service hot-reloads the file when it changes. The essentials:
+The file [config.example.yaml](config.example.yaml) shows all settings, with comments. The service reads `config.yaml` again when the file changes. This example shows the most important settings:
 
 ```yaml
-api:                           # for the Home Assistant integration (pcmole setup-api writes it)
+api:                           # for the integration (pcmole setup-api writes this part)
   enabled: true
   host: 0.0.0.0
-  token: change-me
-  # read_token: other-secret   # read-only; with it, reading on the PC itself needs a token too
+  token: paste-the-output-of-pcmole-api-token   # a token of 12 characters or more
+  # read_token: other-secret   # read-only token; with it, reads on the PC itself also need a token
 
 time_limits:
-  parent_pin: "1234"           # HA may only grant time after this PIN
-  # time_zone: Europe/Budapest # day boundaries in this zone, whatever the PC is set to
-  rules:                       # for every managed user
+  parent_pin: "1234"           # Home Assistant gives more time only with this PIN
+  # time_zone: Europe/Budapest # the days start at midnight in this zone
+  rules:                       # rules for all limited users
     - {name: TikTok, sites: [tiktok.com], blocked: true}
   users:
-    - name: kevin              # the Windows login name
+    - name: kevin              # the Windows account name
       daily_limit_minutes: { weekdays: 90, weekend: 180 }
       weekly_limit_minutes: 600
       rollover_max_minutes: 30
       allowed_hours: 07:00-20:00
+      sign_in_hours: 07:00-20:30
       bedtime: { weekdays: "20:30", weekend: "21:30" }
-      wake_time: "07:00"       # the night ends here (06:00 when left out)
+      wake_time: "07:00"       # the night ends at this time (06:00 by default)
       bedtime_parent_extension_minutes: 60
-      count_idle: false        # idle / away seats do not burn budget
-      action: logoff
+      count_idle: false        # idle and away time does not count
+      action: logoff           # sign out (or: lock, shutdown)
       rules:
         - {name: YouTube, sites: [youtube.com], daily_limit_minutes: 30, weekly_limit_minutes: 150}
       focus: { allow_apps: [winword.exe], allow_sites: [khanacademy.org] }
     - name: dad
-      unlimited: true          # statistics only, no limit
+      unlimited: true          # statistics only, no limits
 ```
 
----
+## Documents
 
-## Roadmap
-
-Everything from the original roadmap is implemented; see
-[docs/ROADMAP.md](docs/ROADMAP.md) for where each feature lives and for ideas
-that are still open.
-
----
+| Document | Contents |
+|---|---|
+| [TERMS.md](docs/TERMS.md) | The meaning of the terms in all documents |
+| [INSTALL.md](docs/INSTALL.md) | Install, update and uninstall the service; the commands |
+| [HOMEASSISTANT.md](docs/HOMEASSISTANT.md) | The integration: setup, entities, actions, device triggers, examples |
+| [TRAY.md](docs/TRAY.md) | The tray icon, the "My time" page and the texts for the user |
+| [PRESENCE.md](docs/PRESENCE.md) | How the service finds out if a person is at a seat |
+| [MULTISEAT.md](docs/MULTISEAT.md) | ASTER and Hydra Multi-Seat |
+| [WORKPLACE.md](docs/WORKPLACE.md) | Workplace mode |
+| [SECURITY.md](docs/SECURITY.md) | Tamper resistance and protection of the data |
+| [ANTIVIRUS.md](docs/ANTIVIRUS.md) | Warnings from antivirus programs and SmartScreen |
+| [API.md](docs/API.md) | The local API |
+| [ARCHITECTURE.md](docs/ARCHITECTURE.md) | The design of the service and of the integration |
+| [DEVELOPMENT.md](docs/DEVELOPMENT.md) | Tests, builds and releases |
+| [PUBLISHING.md](docs/PUBLISHING.md) | How to publish PC Mole in the Marketplace |
+| [ROADMAP.md](docs/ROADMAP.md) | The features and the ideas for later |
+| [tools/usersim/README.md](tools/usersim/README.md) | The user simulator |
+| [CHANGELOG.md](CHANGELOG.md) | The changes in each version |
 
 ## Development
 
 ```bash
 pip install -r requirements-dev.txt
-pytest            # 292 service tests, run on any OS with in-memory fakes
+pytest                         # the service tests: on any operating system, with fake Windows parts
 
-# Home Assistant integration tests (needs the HA test harness; see docs/DEVELOPMENT.md)
+# the integration tests need the test harness of Home Assistant (see docs/DEVELOPMENT.md)
 pip install pytest-homeassistant-custom-component PyTurboJPEG tzdata
 pytest tests_ha
 ```
 
-The platform-independent core (time accounting, rules, presence, break
-reminders, PIN gate, shared budgets, activity classification, config, store,
-entity catalog, IPC, the local API, the update's signature
-policy) is fully unit-tested without
-Windows. The integration is tested against the newest Home Assistant release
-and the oldest supported one (2024.3) on every push and every week (CI).
+The tests of the service run without Windows. They cover the time counting, the rules, presence, the parent PIN, the shared budgets, the configuration, the database, the local API and the update. On 2026-12-14, 1,671 tests passed and pytest skipped 1 test. The integration tests run against the newest Home Assistant and the oldest supported version (2024.3). They run on each push and each Monday. See [DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

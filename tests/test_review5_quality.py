@@ -176,7 +176,7 @@ def test_the_python_the_project_asks_for_is_the_oldest_one_tested():
     versions = workflow()["service"]["strategy"]["matrix"]["python-version"]
     assert floor == min(versions, key=lambda v: tuple(map(int, v.split(".")))) == "3.11"
     assert "3.14" in versions
-    assert f"Needs Python {floor} or newer" in read("docs", "INSTALL.md")
+    assert f"It needs Python {floor} or newer" in read("docs", "INSTALL.md")
     assert f'target-version = "py{floor.replace(".", "")}"' in pyproject and f'python_version = "{floor}"' in pyproject
     assert sys.version_info >= tuple(map(int, floor.split(".")))
 

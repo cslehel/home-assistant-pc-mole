@@ -428,7 +428,7 @@ def test_the_issuing_ca_is_recorded(tmp_path):
     assert codesign.anchor(old_record, ACME) == (ACME, True)
     assert codesign._by_path({"files": [{"path": "x", "status": "Valid", "thumbprint": "aa", "ca": "c0", "ca_subject": "CN=X",
                                          "ca_key": "k"}]})[os.path.normcase("x")].ca == "C0"
-    assert "issued by the same intermediate" in read("docs", "SECURITY.md")
+    assert "the same intermediate certificate authority" in read("docs", "SECURITY.md")
 
 
 # -- 10. the update download has a deadline ------------------------------------------------------------------------

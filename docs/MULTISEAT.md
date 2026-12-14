@@ -1,33 +1,15 @@
 # Multiseat (ASTER, Hydra Multi-Seat)
 
-Multiseat software lets several people use one PC at the same time, each with
-their own monitor, keyboard and mouse. PC Mole supports
-[ASTER](https://www.ibik.ru/) and [Hydra Multi-Seat](https://hydramultiseat.com).
-To Windows, each seat is a normal logon **session** with its own session id,
-so almost everything works the same with either:
+Multiseat software lets several persons use one PC at the same time. Each person has a monitor, a keyboard and a mouse. PC Mole supports [ASTER](https://www.ibik.ru/) and [Hydra Multi-Seat](https://hydramultiseat.com). For the meaning of the terms, see [TERMS.md](TERMS.md).
 
-- **Enumeration.** `WTSEnumerateSessions` returns every session, and each is
-  tracked independently. Seen from the service, only the first seat is listed
-  as active (station `Console`); every further seat is listed as
-  *disconnected*. PC Mole takes such a session as an active seat (see below
-  for how it tells one), and leaves whether it is locked to that seat's agent.
-  On a Hydra seat the agent's own look at the desktop reads as unlocked while
-  the seat shows its lock screen, so it also counts Windows' announcement of
-  the lock to its session (`WM_WTSSESSION_CHANGE`); before that, a locked seat
-  was taken for one that could not be locked and was logged off.
-- **Per-user accounting.** Time is accrued per user from the sessions that
-  belong to them. Two children on two seats burn their own budgets in parallel.
-- **Per-seat agents.** One agent is launched per active session, so the correct
-  foreground window / idle / URL / tray icon is reported for each seat. Tokens
-  are per session, so reports can't cross seats. An agent stays with its
-  session through a disconnect (switch user) and is ended when the session
-  ends; one that stops reporting is replaced after `agent.watchdog_seconds`.
-- **Two accounts, one id.** Topics, entity ids and commands use a short id made
-  from the account name. When two names boil down to the same id (`kevin.b` and
-  `kevin-b`), the first keeps it and the other gets a suffix made from its name,
-  so one seat's entities and buttons never act on the other's user.
-- **Enforcement is per session.** Logoff and lock target a specific session id,
-  so one child being logged off never disturbs another seat.
+For Windows, each seat is a normal session with its own session ID. Thus almost all functions work the same with the two programs:
+
+- **Session list.** `WTSEnumerateSessions` gives each session, and the service follows each session separately. The service sees only the first seat as active (station `Console`). It sees each other seat as *disconnected*. PC Mole counts such a session as an active seat (see [Which sessions are seats](#which-sessions-are-seats)). The agent of that seat reports if the seat is locked.
+- **Lock state on Hydra.** On a Hydra seat, the agent reads the desktop as unlocked while the seat shows its lock screen. Thus the agent also counts the lock message of Windows to its session (`WM_WTSSESSION_CHANGE`). Before version 0.9.1, the service took a locked Hydra seat for a seat that it could not lock, and signed it out.
+- **Time for each user.** The service counts the time of each user from the sessions of that user. Two users on two seats use their own time at the same time.
+- **An agent for each seat.** The service starts one agent in each active session. Thus each seat reports its own window in front, idle time, website and tray icon. Each session has its own token, so a report cannot go to a different seat. An agent stays with its session after a disconnect (switch user) and ends when the session ends. The service replaces an agent that stops its reports after `agent.watchdog_seconds`.
+- **Two accounts, one ID.** Entity IDs and commands use a short ID from the account name. Two names can give the same ID (`kevin.b` and `kevin-b`). Then the first name keeps it, and the second name gets an extension from its name. Thus the entities and buttons of one seat never act on the user of a different seat.
+- **Limits for each session.** Sign-out and lock act on a specific session ID. Thus a sign-out of one user never changes a different seat.
 
 ## Which sessions are seats
 
@@ -39,89 +21,73 @@ multiseat:
 
 ### ASTER
 
-ASTER names every further workplace's session `Multiseat`. A session that is
-disconnected without that name (switch user) is still a disconnected one.
+ASTER gives the session of each additional seat the name `Multiseat`. A disconnected session without that name (switch user) stays a disconnected session.
 
 ### Hydra Multi-Seat
 
-Hydra gives the sessions of its further seats no telling name. With
-`mode: auto` PC Mole checks, at most once a minute, whether Hydra is on: the
-file `%SystemRoot%\hydra-armed.flag` (present while Hydra's seats are on) or
-its running service `hydra-service`. While it is on, **every** disconnected
-session with a user in it is taken for a seat in use, except remote desktop
-sessions (station `RDP-…`). `mode: hydra` does this without checking.
+Hydra gives the sessions of its additional seats no special name. With `mode: auto`, PC Mole checks at most once a minute if Hydra is on. It looks for one of these signs:
 
-- **Switch user.** A session left by *Switch user* is also listed as
-  disconnected, and from the service it cannot be told apart from a Hydra
-  seat. Under Hydra it is counted as a seat in use (its agent then reports it
-  as idle or away; with `count_idle: true` it still uses that child's time).
-  Each person has a seat of their own with Hydra, so avoid *Switch user* on
-  such a PC, or set `count_idle: false` for the children.
-- Hydra Multi-Seat was added from its documentation and its installer (Hydra
-  1.1, November 2026) and has not yet been tested on a live Hydra PC. The
-  service info (`multiseat` in the Service sensor's attributes) shows what was
-  detected: `aster`, `hydra` or nothing.
-- `mode: off` treats no disconnected session as a seat (also not ASTER's).
+- the file `%SystemRoot%\hydra-armed.flag`, which is present while the Hydra seats are on;
+- the running service `hydra-service`.
 
-## Checking a multiseat PC
+While Hydra is on, PC Mole counts **each** disconnected session with a user as a seat in use. It does not count remote desktop sessions (station `RDP-…`). `mode: hydra` does this without the check.
 
-The user simulator ([tools/usersim](../tools/usersim/README.md)) has a
-scenario for this. Start one simulator in every seat and run `multiseat` for
-each seat's user: it puts what Windows says about the sessions from that seat
-(station, state, Hydra's flag file and service) next to what PC Mole makes of
-them - the software it found, the session taken as a seat in use, its agent,
-input and the program in front of that seat alone, and the other seats. Its
-result (`data.windows_sessions`, `data.hydra`, `data.pcmole`) is what a report
-about a seat that is not recognised needs. `measure` on two seats at once shows
-that each user's time is counted by itself; `time_up` shows the lock of a seat,
-or what `lock_fallback` does instead.
+- **Switch user.** A session that a user left with *Switch user* is also disconnected. The service cannot tell it apart from a Hydra seat. Under Hydra, the service counts it as a seat in use. Its agent then reports it as idle or away. With `count_idle: true`, it still uses the time of that user.
+- **Do not use Switch user on a Hydra PC.** With Hydra, each person has a seat. If *Switch user* is necessary, set `count_idle: false` for the limited users.
+- **Detection.** The `multiseat` attribute of the **Service** sensor shows what the service found: `aster`, `hydra` or nothing.
+- **Off.** `mode: off` counts no disconnected session as a seat, also not the sessions of ASTER.
+
+### Tests on a Hydra PC
+
+On 2026-12-13 and 2026-12-14, the user simulator tested PC Mole on a laptop with Hydra Multi-Seat and two seats. The results with version 0.9.2 were:
+
+- `multiseat`: on the two seats, PC Mole found `hydra`. On the laptop, the flag file was not present, and PC Mole found Hydra by its running service.
+- `measure`: on the two seats at the same time, the service counted 3.0 minutes for each user in 3 minutes.
+- `time_up`: the service locked the Hydra seat, and the seat stayed locked and signed in for the 2 minutes of the observation.
+- `pause`: the seat stayed locked and signed in until the pause ended, 61 seconds later.
+- With version 0.9.0 on 2026-12-13, the service signed out a locked Hydra seat 31 seconds after the lock.
+
+## Test a multiseat PC
+
+The user simulator ([tools/usersim](../tools/usersim/README.md)) has a scenario for this. Do these steps:
+
+1. Start one simulator on each seat.
+2. Run the `multiseat` scenario for the user of each seat.
+
+The scenario compares what Windows shows about the sessions from that seat with what PC Mole makes of them:
+
+- Windows: the station, the state, the flag file and the service of Hydra;
+- PC Mole: the software that it found, the session as a seat in use, and the agent of the seat;
+- PC Mole: the input and the program in front of that seat, and the other seats.
+
+If PC Mole does not find a seat, add the result (`data.windows_sessions`, `data.hydra`, `data.pcmole`) to the problem report. `measure` on two seats at the same time shows that the service counts the time of each user separately. `time_up` shows the lock of a seat, or what `lock_fallback` does in its place.
 
 ## A seat that cannot be locked
 
-With `action: lock` the agent locks the seat (`LockWorkStation`). An ordinary
-session that stays unlocked is **disconnected**, which shows the Windows lock
-screen. A multiseat seat is never disconnected: on ASTER that does nothing (the
-seat stays usable), and Hydra takes a disconnected seat for a fault and
-repairs it. So when the lock enforces a limit (time is up, or a window that
-cannot be closed) and the agent says it could not lock the seat, or the seat
-still reads unlocked at the next try, the seat is **logged off** after a
-critical notice (`lock_fallback: logoff`, the default). Every such case is
-written to the event log as `lock_failed` and sent to Home Assistant as the
-device trigger *"… had a seat that could not be locked"*.
+With `action: lock`, the agent locks the seat (`LockWorkStation`). If a normal session stays unlocked, the service **disconnects** it, and the Windows lock screen shows.
 
-With `lock_fallback: none` the seat is only reported (once) and the lock is
-asked for again about every 30 seconds. A lock pressed in Home Assistant never
-logs a seat off; it only reports `lock_failed`.
+The service never disconnects a multiseat seat. On ASTER, a disconnect does nothing, and the seat stays usable. Hydra takes a disconnected seat for a fault and repairs it.
 
-## Shutdown with multiple users
+Thus the service **signs out** the seat after a critical message (`lock_fallback: logoff`, the default) when these conditions are true:
 
-A per-user `action: shutdown` is downgraded to a **logoff** of that user's
-sessions whenever *another* user is still logged in — active at another seat or
-in a disconnected session (switch user), where unsaved work would be lost just
-the same. One child's timer must not power off the machine under a sibling or
-parent. A global shutdown from Home
-Assistant still powers the whole PC off (it warns every active session first).
+- the lock applies a limit (the time ended, or a window that the agent cannot close);
+- the agent reports that it could not lock the seat, or the seat is still unlocked at the next attempt.
 
-## Login blocking with shared accounts
+The event log records each such case as `lock_failed`. Home Assistant gets the device trigger *"… had a seat that could not be locked"*.
 
-Login blocking works on **accounts**. If two seats share one Windows account,
-blocking that account affects both seats — give each person their own account
-for independent limits (also required for per-user statistics to make sense).
+With `lock_fallback: none`, the service only reports the seat (once), and asks for the lock again about every 30 seconds. A lock from Home Assistant never signs out a seat. It only reports `lock_failed`.
+
+## Shutdown with more users
+
+An `action: shutdown` of a user becomes a **sign-out** of the sessions of that user when *a different* user is still signed in. This applies to a user on a different seat. It also applies to a user in a disconnected session (switch user), who can also lose unsaved work. The timer of one user must not switch off the PC under a different user. A shutdown of the full PC from Home Assistant still switches off the PC. It first warns each active session.
+
+## Sign-in block with shared accounts
+
+The sign-in block acts on **accounts**. If two seats use the same Windows account, a block of that account applies to the two seats. Give each person their own account, so that the limits and the statistics are separate.
 
 ## Notes
 
-- Each user has a **display** switch in Home Assistant that turns the monitors
-  of that user's seat off and wakes them again; it is carried out by the
-  seat's own agent, so it needs `agent.display_control` (on by default) and a
-  running agent. Which monitors Windows powers down for a seat depends on how
-  the seats are set up - try it on your hardware. Waking injects a tiny mouse
-  movement, which also ends that seat's idle time.
-- The lock action asks the agent to lock that specific session
-  (`LockWorkStation`); if no agent is present - or the session is still
-  unlocked when the lock is asked for again later - it falls back to
-  disconnecting the session, or for a multiseat seat to what
-  `multiseat.lock_fallback` says (above). Two requests right after each other
-  count as one.
-- `manage_unknown_users: true` plus a `default_policy` applies a limit to any
-  account that logs in without being listed — handy if seats are handed out
-  dynamically.
+- **Display switch.** Each user has a **display** switch in Home Assistant. It turns the monitors of the seat of that user off and on. The agent of the seat does this, so it needs `agent.display_control` (on by default) and a running agent.
+- **Which monitors.** Which monitors Windows switches off for a seat depends on the setup of the seats. Try it on your hardware. To switch a monitor on, the agent makes a very small mouse movement. This also ends the idle time of that seat.
+- **Lock.** The lock asks the agent to lock that specific session (`LockWorkStation`). If no agent is present, the service disconnects the session. It does the same if the session is still unlocked when the service asks again later. For a multiseat seat, `multiseat.lock_fallback` applies in place of the disconnect (see above). Two requests one directly after the other count as one request.
+- **Unknown users.** With `manage_unknown_users: true` and a `default_policy`, the service applies a limit to each account that signs in and is not in `config.yaml`. This helps if the seats go to different persons each day.
