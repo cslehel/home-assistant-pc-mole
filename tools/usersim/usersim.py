@@ -53,7 +53,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-VERSION = "1.2.2"
+VERSION = "1.2.3"
 APP_NAME = "pcmole-usersim"
 DEFAULT_PORT = 47400
 PORT_TRIES = 10
@@ -4156,7 +4156,7 @@ def sc_blocked_site(sim: Simulator, run: ScenarioRun, p: dict) -> None:
     if shift and expect == "closed":
         _check_held_shift(sim, run, seq0, ev)
     if expect == "closed" and ev:
-        _check_closed_reason(sim, run, url_host(url))
+        _check_closed_reason(sim, run, url_host(url), browser=res.get("name") or "", since=t0)
     _user_feedback(sim, run, seq0, expect == "closed", t0=t0)
     locks = sim.events.query(seq0, {"kind": "session", "change": "lock"})
     if locks:
@@ -4708,17 +4708,42 @@ def _closed_entry(payload: Any, what: str) -> Optional[dict]:
     return None
 
 
-def _check_closed_reason(sim: Simulator, run: ScenarioRun, what: str) -> None:
-    """After PC Mole closed ``what``: the reason must be in the user's state (the tray and "My time" show it)."""
+def _page_closed_entry(payload: Any, browser: str, since: float) -> Optional[dict]:
+    """The newest tab closed in ``browser`` since ``since`` (time.time()): a page PC Mole closed before it had
+    read its address (a page still loading) is recorded under the browser's name, not its site."""
+    want = browser.lower()
+    stem = want[:-4] if want.endswith(".exe") else want
+    for entry in reversed(dig(payload, "activity_details.closed", []) or []):
+        entry = entry or {}
+        if not entry.get("tab") or str(entry.get("what", "")).lower() not in (want, stem):
+            continue
+        try:
+            at = datetime.fromisoformat(str(entry.get("at"))).timestamp()
+        except (TypeError, ValueError):
+            continue
+        if at >= since - 2:   # PC Mole writes the time to the second
+            return entry
+    return None
+
+
+def _check_closed_reason(sim: Simulator, run: ScenarioRun, what: str, browser: str = "",
+                         since: Optional[float] = None) -> None:
+    """After PC Mole closed ``what``: the reason must be in the user's state (the tray and "My time" show it).
+    For a website, ``browser`` and ``since`` (when the page opened) also accept the tab recorded under the
+    browser's name: closed before PC Mole read the page's address."""
     _key, payload, _why = sim.me()
     if payload is None or "closed" not in (dig(payload, "activity_details", {}) or {}):
         run.check("the state says why it was closed", None, "activity_details.closed is not there (PC Mole before 0.8.0, "
                   "or workplace mode)")
         return
     entry = _closed_entry(payload, what)
+    note = ""
+    if entry is None and browser and since is not None:
+        entry = _page_closed_entry(payload, browser, since)
+        note = " - recorded under the browser: PC Mole closed the page before it read its address" if entry else ""
     run.check("the state says why it was closed (activity_details.closed)", bool(entry and entry.get("reason")),
               f"{entry.get('at')} {entry.get('what')}: {entry.get('reason')} (rule {entry.get('rule')}, "
-              f"{'tab' if entry.get('tab') else 'program'})" if entry else
+              f"{'tab' if entry.get('tab') else 'program'}){note}" if entry else
               f"no entry for {what!r} in {dig(payload, 'activity_details.closed')}", severity="warn")
     run.data["closed_entry"] = entry
 
@@ -5338,7 +5363,7 @@ def sc_focus(sim: Simulator, run: ScenarioRun, p: dict) -> None:
                 run.check(f"{url_host(url)} (not allowed) is closed", gone is not None,
                           f"{gone} {time.time() - t1:.0f} s after it opened" if gone else f"still open after {timeout:g} s")
                 if gone:
-                    _check_closed_reason(sim, run, url_host(url))
+                    _check_closed_reason(sim, run, url_host(url), browser=res.get("name") or "", since=t1)
     finally:
         if started:
             ok, text, _a = _command(sim, {"action": "focus_off", "user": key}, pin)

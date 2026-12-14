@@ -642,6 +642,46 @@ def test_logoff_only_writes_no_event_per_reassert():
     assert len(orch.store.recent_events(50, kind="login_unblock")) <= 1
 
 
+def test_a_start_writes_no_unblock_for_an_account_that_is_not_blocked():
+    """ALIEN-17-R4: every start of the service wrote "login_unblock" for every managed user - 55 of the
+    laptop's 70 such lines were starts with the accounts open all along.  A line is a change."""
+    blocker = FakeBlocker()
+    blocker.state["kevin"] = False                       # open, as it was left
+    orch, sessions, api, _agents = build(blocker=blocker)
+    sessions.sessions = [session()]
+    for _ in range(3):
+        tick(orch, 400)                                  # the start's check and two reasserts
+    assert blocker.state["kevin"] is False
+    assert orch.store.recent_events(50, kind="login_unblock") == []
+    assert orch.store.recent_events(50, kind="login_block") == []
+    assert events(api, "login_unblocked") == []        # no "login unblocked" for Home Assistant at every start
+
+
+def test_a_start_writes_the_unblock_of_an_account_left_blocked():
+    blocker = FakeBlocker()
+    blocker.state["kevin"] = True                        # blocked yesterday, the service restarted since
+    orch, sessions, api, _agents = build(blocker=blocker)
+    sessions.sessions = []
+    tick(orch)
+    assert blocker.state["kevin"] is False
+    assert [e["kind"] for e in orch.store.recent_events(50, kind="login_unblock")] == ["login_unblock"]
+    assert events(api, "login_unblocked") == [("user/kevin", "login_unblocked")]
+
+
+def test_a_start_writes_no_block_for_an_account_that_is_blocked_already():
+    blocker = FakeBlocker()
+    blocker.state["kevin"] = True
+    orch, sessions, _api, _agents = build(blocker=blocker)
+    orch.timekeeper.set_manually_blocked("kevin", True)
+    sessions.sessions = []
+    tick(orch)
+    assert blocker.state["kevin"] is True and orch.store.recent_events(50, kind="login_block") == []
+    orch.timekeeper.set_manually_blocked("kevin", False)  # ... and its unblock is a change again
+    tick(orch, 400)
+    assert blocker.state["kevin"] is False
+    assert len(orch.store.recent_events(50, kind="login_unblock")) == 1
+
+
 def test_login_blocked_is_only_announced_when_it_worked_and_is_retried():
     blocker = FakeBlocker()
     blocker.fail.add("kevin")

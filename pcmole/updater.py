@@ -27,7 +27,9 @@ it at the default unless you publish your own builds.
 The installer swaps the program folder and puts the old one back when the new
 version does not start; it writes what happened to ``install-result.json`` in
 the data folder, which is read here at the next start (and while waiting), so
-a failed update is reported instead of staying "installing" for ever.
+a failed update is reported instead of staying "installing" for ever.  A
+successful installer writes it only once the new version runs - after that
+version read it at its start - so the file is read again whenever it changed.
 """
 from __future__ import annotations
 
@@ -294,6 +296,7 @@ class SelfUpdate:
         self._percentage: Optional[int] = None                # how far the download is, while there is one
         self._retry_note: Optional[str] = None                # the download stopped and is tried again (while waiting)
         self._last_install: Optional[dict[str, Any]] = None   # the installer's last result (install-result.json)
+        self._result_stamp: Optional[tuple[int, int]] = None  # (mtime_ns, size) of that file when it was last read
         self._failed_version: Optional[str] = None            # not installed again without being asked
         self._installing_since: Optional[float] = None        # time.time() when the installer was started
 
@@ -376,6 +379,7 @@ class SelfUpdate:
                 self._wake.wait(INSTALL_POLL)
                 self._wake.clear()
                 continue
+            self._adopt_new_install_result()
             now = time.monotonic()
             if self._check_requested or (self.cfg.enabled and now >= next_check):
                 self._check_requested = False
@@ -412,8 +416,29 @@ class SelfUpdate:
         text = f"update to {result['version'] or '?'} failed: {result['error'] or 'the installer reported a failure'}"
         return text + ("; the previous version was put back" if result["rolled_back"] else "")
 
+    def _result_file_stamp(self) -> Optional[tuple[int, int]]:
+        """(mtime_ns, size) of install-result.json, None when it is not there: has it changed?"""
+        if not self.result_path:
+            return None
+        try:
+            st = os.stat(self.result_path)
+        except OSError:
+            return None
+        return st.st_mtime_ns, st.st_size
+
+    def _adopt_new_install_result(self) -> None:
+        """Take over a result written since it was last read.  A successful installer writes it
+        once the new version runs, which read the file at its start: without a second look the
+        last install shown is the one before, until the next restart."""
+        stamp = self._result_file_stamp()
+        if stamp is not None and stamp != self._result_stamp:
+            self._adopt_install_result()
+
     def _adopt_install_result(self) -> None:
-        """At start: take over what the installer wrote, so that a failed update is shown, not forgotten."""
+        """At start (and when the file changed): take over what the installer wrote, so that a
+        failed update is shown, not forgotten."""
+        # stamped before it is read: a file written in between is read again, never missed
+        self._result_stamp = self._result_file_stamp()
         result = read_install_result(self.result_path)
         if result is None:
             return
@@ -437,8 +462,10 @@ class SelfUpdate:
             since = self._installing_since
             if self._status != "installing" or since is None:
                 return False
+        stamp = self._result_file_stamp()
         result = read_install_result(self.result_path)
         if result is not None and result["ts"] >= since - 5:
+            self._result_stamp = stamp   # taken over here: not again by _adopt_new_install_result
             with self._lock:
                 self._last_install = result
                 self._installing_since = None

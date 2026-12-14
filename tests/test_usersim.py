@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.request
 import zlib
+from datetime import datetime, timezone
 
 import pytest
 
@@ -899,3 +900,35 @@ def test_rank_ipv4s_puts_the_home_network_first():
     assert usersim.rank_ipv4s(["192.168.229.1", "192.168.1.55", "10.0.10.2"], "10.0.10.2")[0] == "192.168.1.55"
     assert usersim.rank_ipv4s(["10.0.0.5", "10.0.0.5"], None) == ["10.0.0.5"]
     assert usersim.rank_ipv4s([], None) == []
+
+
+def _closed_reason_checks(closed: list, what: str, browser: str = "", since=None) -> tuple:
+    """The check _check_closed_reason makes on a state whose activity_details.closed is ``closed``."""
+    payload = {"activity_details": {"closed": closed}}
+    sim = type("Sim", (), {"me": lambda self: ("kevin", payload, None), "events": usersim.EventLog(None)})()
+    run = usersim.ScenarioRun(sim, "s1", "focus", {})
+    usersim._check_closed_reason(sim, run, what, browser=browser, since=since)
+    (check,) = run.checks
+    return check["result"], check["detail"], run.data["closed_entry"]
+
+
+def test_a_page_closed_before_its_address_was_read_is_found_under_the_browser():
+    """ALIEN-17-R4 with 0.9.1: focus mode closed en.wikipedia.org 2 s after it opened, before PC Mole had its
+    address; the state named the browser, and the check warned that there was no entry for the site."""
+    opened = 1797258970.0     # 2026-12-14 16:36:10 +02:00
+    at = datetime.fromtimestamp(opened + 2, timezone.utc).astimezone().isoformat(timespec="seconds")
+    earlier = datetime.fromtimestamp(opened - 60, timezone.utc).astimezone().isoformat(timespec="seconds")
+    page = {"at": at, "what": "chrome.exe", "reason": "Focus mode is on - this page is not allowed right now.",
+            "rule": "focus", "source": "focus", "tab": True}
+    result, detail, entry = _closed_reason_checks([page], "en.wikipedia.org", browser="chrome.exe", since=opened)
+    assert result == "pass" and entry == page and "before it read its address" in detail
+    # without the browser and the time, as before: no entry for the site
+    assert _closed_reason_checks([page], "en.wikipedia.org")[0] == "warn"
+    # a close of that browser from before the page opened is another one's
+    assert _closed_reason_checks([dict(page, at=earlier)], "en.wikipedia.org", "chrome.exe", opened)[0] == "warn"
+    # ... and so is the whole program closed, not a tab
+    assert _closed_reason_checks([dict(page, tab=False)], "en.wikipedia.org", "chrome.exe", opened)[0] == "warn"
+    # the site's own entry comes first
+    site = dict(page, what="en.wikipedia.org")
+    result, detail, entry = _closed_reason_checks([site, page], "en.wikipedia.org", "chrome.exe", opened)
+    assert result == "pass" and entry == site and "before it read" not in detail

@@ -871,11 +871,16 @@ class Orchestrator(CommandsMixin, PayloadsMixin, AgentLinkMixin, ClosingMixin, R
             else:
                 self.power.shutdown(message=self.messages("time_over"), delay=5)
             self._time_up(action, "shutdown")
-        elif action.kind == "block":
-            self._request_block(action.user, True, announce=True, reason=action.reason)
-        elif action.kind == "unblock":
-            # (when it fails for a user who is no longer managed, nothing else would try again)
-            self._request_block(action.user, False, announce=True, pending=True)
+        elif action.kind in ("block", "unblock"):
+            # The first one after a start reads the account first (``check``): one that already is
+            # as wanted - open in the morning, as it was left - is no change, neither for the log
+            # nor for Home Assistant, whose "login unblocked" fired at every start of the PC.
+            first = self._block_applied.get(action.user) is None
+            if action.kind == "block":
+                self._request_block(action.user, True, announce=True, reason=action.reason, check=first)
+            else:
+                # (when it fails for a user who is no longer managed, nothing else would try again)
+                self._request_block(action.user, False, announce=True, pending=True, check=first)
         elif action.kind == "profile":
             # the profile schedule switched it (the first day of the holidays, the last)
             self._emit_user_event(action.user, "profile_changed", profile=action.reason, source="schedule")
@@ -946,14 +951,16 @@ class Orchestrator(CommandsMixin, PayloadsMixin, AgentLinkMixin, ClosingMixin, R
             if job.get("pending") and not self.timekeeper.is_managed(user):
                 self._pending_unblocks.add(user)
             return
-        if self._block_applied.get(user) != blocked:
+        # (after a start nothing is applied yet: a check that read the account as it is wanted
+        # changed nothing, and logged "login_unblock" for every user at every start)
+        if self._block_applied.get(user) != blocked and job.get("was") != blocked:
             self.store.log_event(user, "login_block" if blocked else "login_unblock", self.cfg.time_limits.block_method)
         self._block_applied[user] = blocked
         self._pending_unblocks.discard(user)
         self._unblock_tries.pop(user, None)
         if job.get("note"):
             log.info("%s", job["note"])
-        if job.get("announce"):
+        if job.get("announce") and job.get("was") != blocked:
             if blocked:
                 self._emit_user_event(user, "login_blocked", reason=job.get("reason") or None)
             else:

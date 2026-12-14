@@ -25,7 +25,9 @@ def run_block_job(blocker: Any, job: dict[str, Any]) -> dict[str, Any]:
     ``job``: ``user``, ``blocked`` (the state wanted) and, for a job that only makes sure
     (``check``), ``applied`` - what was last applied.  A check reads the account first and
     does nothing when it is as wanted.  Added: ``ran`` (something was changed or tried) and
-    ``ok`` (the account is in the wanted state)."""
+    ``ok`` (the account is in the wanted state) - and for a check ``was``, the state the account
+    was read in before (None: it could not be read), so that the log can tell a change from a
+    confirmation."""
     user, blocked = job["user"], bool(job["blocked"])
     out = dict(job, ran=True, ok=False)
     if job.get("check"):
@@ -33,6 +35,7 @@ def run_block_job(blocker: Any, job: dict[str, Any]) -> dict[str, Any]:
             actual = blocker.is_blocked(user)
         except Exception:  # noqa: BLE001
             actual = None
+        out["was"] = actual
         # "actual is None": the account cannot be read (or the method has nothing to read):
         # then what was last applied is all there is to go by
         if not ((actual is not None and actual != blocked) or job.get("applied") != blocked):

@@ -356,15 +356,12 @@ def cmd_unblock_all(argv: list[str]) -> int:
     except OSError as exc:  # the data folder is for administrators only
         print(f"config cannot be read: {exc} (run this from an administrator prompt)", file=sys.stderr)
         return 2
-    from .logonblock import make_blocker
+    from .logonblock import make_blocker, reopen_accounts
 
-    blocker = make_blocker(cfg.time_limits.block_method)
-    # (in workplace mode the users of time_limits are set aside, but may still be blocked)
-    for p in list(cfg.time_limits.users) + list(cfg.parental_users):
-        if p.unlimited:
-            continue
-        ok = blocker.unblock(p.name)
-        print(f"{p.name}: {'unblocked' if ok else 'FAILED'}")
+    # (in workplace mode the users of time_limits are set aside, but may still be blocked; and
+    # the event log names accounts blocked that config.yaml does not list)
+    for name, ok in reopen_accounts(cfg, make_blocker(cfg.time_limits.block_method)).items():
+        print(f"{name}: {'unblocked' if ok else 'FAILED'}")
     return 0
 
 

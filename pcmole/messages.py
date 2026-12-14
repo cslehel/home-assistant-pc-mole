@@ -82,6 +82,7 @@ EN: dict[str, str] = {
     "focus_title": "Focus mode",
     "focus_on": "Focus mode is on.",
     "focus_message": "Focus mode is on - this app is not allowed right now.",
+    "focus_message_page": "Focus mode is on - this page is not allowed right now.",
     # -- breaks ---------------------------------------------------------------------------------------------
     "break_title": "Time for a short break",
     "break_message": "Look at something 20 feet (6 m) away for 20 seconds.",

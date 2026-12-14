@@ -452,7 +452,8 @@ logging:
 #           message: "Not now."    # what the user is told instead of the built-in sentence
 #       focus:
 #         allow_unknown_sites: false
-#         message: "Focus mode is on - this app is not allowed right now."
+#         message: "Focus mode is on - this app is not allowed right now."   # your own text is said of a page too;
+#                                     # left as it is, a page is told "this page is not allowed"
 #       breaks:
 #         title: "Time for a short break"
 #         message: "Look at something 20 feet (6 m) away for 20 seconds."

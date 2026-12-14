@@ -1074,6 +1074,78 @@ def test_installer_result_is_read_and_a_failed_update_is_reported(tmp_path):
         assert up.read_install_result(str(result)) is None
 
 
+def _write_result(path, data, mtime):
+    path.write_text(json.dumps(data), encoding="utf-8")
+    os.utime(path, (mtime, mtime))   # a stamp of its own, whatever the file system's clock resolution
+
+
+def test_a_result_written_after_the_start_is_taken_over(tmp_path, monkeypatch):
+    """install.ps1 writes its success only once the new version runs, which read the file at its
+    start: the last install shown was the one before until the next restart (seen with 0.9.1)."""
+    result = tmp_path / up.RESULT_FILE
+    _write_result(result, {"ok": True, "version": "0.9.0", "previous": "0.8.0", "ts": 1000}, 1000)
+    upd = up.SelfUpdate(UpdatesConfig(), str(tmp_path / "update"), installed="0.9.1", can_install=True,
+                        fetch=lambda url: release())
+    upd._adopt_install_result()                                   # at start: what the update before wrote
+    assert upd.snapshot()["pcmole_update_info"]["last_install"]["version"] == "0.9.0"
+    reads = []
+    real_read = up.read_install_result
+    monkeypatch.setattr(up, "read_install_result", lambda path: reads.append(path) or real_read(path))
+    upd._adopt_new_install_result()                               # the file has not changed: not read again
+    assert reads == []
+    _write_result(result, {"ok": True, "version": "0.9.1", "previous": "0.9.0", "ts": 2000}, 2000)
+    upd._adopt_new_install_result()
+    info = upd.snapshot()["pcmole_update_info"]
+    assert info["last_install"] == {"ok": True, "version": "0.9.1", "error": None, "rolled_back": False,
+                                    "finished": "1970-01-01T00:33:20+00:00"}
+    assert info["status"] == "idle" and len(reads) == 1
+    upd._adopt_new_install_result()                               # taken over once
+    assert len(reads) == 1
+
+
+def test_a_result_that_appears_later_is_taken_over_and_a_failure_is_shown(tmp_path):
+    """No file at the start, then one: a failed install of a newer version (by hand, without the
+    service being restarted) is reported as it would be at a start."""
+    result = tmp_path / up.RESULT_FILE
+    upd = up.SelfUpdate(UpdatesConfig(), str(tmp_path / "update"), installed="0.9.1", can_install=True,
+                        fetch=lambda url: release())
+    upd._adopt_install_result()
+    upd._adopt_new_install_result()
+    assert upd.snapshot()["pcmole_update_info"]["last_install"] is None
+    _write_result(result, {"ok": False, "version": "0.9.2", "previous": "0.9.1", "error": "copying failed",
+                           "rolled_back": False, "ts": 3000}, 3000)
+    upd._adopt_new_install_result()
+    info = upd.snapshot()["pcmole_update_info"]
+    assert info["status"] == "error" and "copying failed" in info["error"] and upd._failed_version == "0.9.2"
+    assert info["last_install"]["version"] == "0.9.2"
+
+
+def test_the_update_loop_takes_over_a_result_written_after_the_start(tmp_path):
+    """The worker looks at the file on its rounds (the first one a minute after the start)."""
+    result = tmp_path / up.RESULT_FILE
+    _write_result(result, {"ok": True, "version": "0.9.0", "ts": 1000}, 1000)
+    upd = up.SelfUpdate(UpdatesConfig(enabled=False), str(tmp_path / "update"), installed="0.9.1", can_install=False)
+    upd._adopt_install_result()
+    _write_result(result, {"ok": True, "version": "0.9.1", "ts": 2000}, 2000)
+    upd._stop.wait = lambda timeout=None: False                   # no minute of settling
+    upd._wake.wait = lambda timeout=None: upd._stop.set()         # one round only
+    upd._loop()
+    assert upd.snapshot()["pcmole_update_info"]["last_install"]["version"] == "0.9.1"
+
+
+def test_a_result_taken_over_while_installing_is_not_taken_over_again(tmp_path, monkeypatch):
+    upd, ran = updater_with_package(tmp_path, monkeypatch, "0.4.0")
+    upd._install()
+    _write_result(tmp_path / up.RESULT_FILE, {"ok": False, "version": "0.4.0", "error": "copying failed",
+                                               "rolled_back": True, "ts": time.time()}, time.time())
+    assert upd._watch_install() is False
+    reads = []
+    real_read = up.read_install_result
+    monkeypatch.setattr(up, "read_install_result", lambda path: reads.append(path) or real_read(path))
+    upd._adopt_new_install_result()
+    assert reads == []
+
+
 def test_installing_does_not_last_for_ever(tmp_path, monkeypatch):
     upd, ran = updater_with_package(tmp_path, monkeypatch, "0.4.0")
     upd._install()

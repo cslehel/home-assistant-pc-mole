@@ -101,6 +101,57 @@ def test_d01_a_program_that_is_no_browser_is_still_closed_as_a_program():
     assert closes(sim)[-1]["tab"] is False
 
 
+def _last_closed(sim):
+    return sim.state()["activity_details"]["closed"][-1]
+
+
+def test_focus_mode_tells_of_a_page_not_of_an_app_when_it_closes_a_tab():
+    """Seen on the laptop with 0.9.1: a page closed before its address was read was recorded as
+    "chrome.exe: Focus mode is on - this app is not allowed right now." - a page is no app."""
+    sim = focus_sim(FOCUS_ONLY)
+    sim.show(name="chrome.exe", title="New Tab")       # the address not read (yet): no domain
+    sim.run(5)
+    closed = _last_closed(sim)
+    assert closed["tab"] is True and closed["source"] == "focus"
+    assert closed["what"] == "chrome.exe"              # no title: nothing a page calls itself is recorded
+    assert closed["reason"] == "Focus mode is on - this page is not allowed right now. It is being closed."
+    told = [m["message"] for _s, m in sim.agents.messages("notify")]
+    assert "Focus mode is on - this page is not allowed right now. It is being closed." in told
+
+
+def test_focus_mode_names_the_site_of_a_page_it_closes():
+    sim = focus_sim(FOCUS_ONLY)
+    sim.show(name="chrome.exe", domain="example.org", url="https://example.org/", host="example.org", title="Example")
+    sim.run(5)
+    closed = _last_closed(sim)
+    assert closed["what"] == "example.org" and closed["tab"] is True
+    assert closed["reason"].startswith("Focus mode is on - this page is not allowed right now.")
+
+
+def test_focus_mode_still_tells_of_an_app_when_it_closes_a_program():
+    sim = focus_sim(FOCUS_ONLY)
+    sim.show(name="game.exe", title="A game")
+    sim.run(5)
+    closed = _last_closed(sim)
+    assert closed["what"] == "game.exe" and closed["tab"] is False
+    assert closed["reason"] == "Focus mode is on - this app is not allowed right now. It is being closed."
+
+
+def test_a_focus_message_of_ones_own_is_said_of_a_page_too():
+    sim = focus_sim(FOCUS_ONLY.replace("focus: {allow_sites: [khanacademy.org]}",
+                                       'focus: {allow_sites: [khanacademy.org], message: "Homework first!"}'))
+    sim.show(name="chrome.exe", title="New Tab")
+    sim.run(5)
+    assert _last_closed(sim)["reason"] == "Homework first! It is being closed."
+
+
+def test_the_page_wording_in_the_language_in_force():
+    sim = focus_sim("language: de\n" + FOCUS_ONLY)
+    sim.show(name="chrome.exe", title="Neuer Tab")
+    sim.run(5)
+    assert _last_closed(sim)["reason"].startswith("Der Fokusmodus ist an - diese Seite ist gerade nicht erlaubt.")
+
+
 def test_d01_the_classifier_marks_browser_windows():
     classifier = ActivityClassifier(ActivityConfig())
     new_tab = AgentReport(session_id=1, ts=0, foreground=ForegroundInfo(pid=1, name="chrome.exe", title="New Tab"))

@@ -275,7 +275,9 @@ def test_r4_07_unblock_all_unblocks_every_limited_user(tmp_path, monkeypatch):
 
     monkeypatch.setattr(logonblock, "make_blocker", lambda method: Blocker())
     config = tmp_path / "config.yaml"
-    config.write_text("time_limits:\n  users:\n    - name: kevin\n    - name: anna\n    - {name: dad, unlimited: true}\n",
+    # (a database of its own: the default is this PC's own service's)
+    config.write_text(f"storage: {{path: '{(tmp_path / 'pcmole.db').as_posix()}'}}\n"
+                      "time_limits:\n  users:\n    - name: kevin\n    - name: anna\n    - {name: dad, unlimited: true}\n",
                       encoding="utf-8")
     code, text = run_cli(["unblock-all", "--config", str(config)])
     assert code == 0 and unblocked == ["kevin", "anna"]
@@ -285,6 +287,74 @@ def test_r4_07_unblock_all_unblocks_every_limited_user(tmp_path, monkeypatch):
     config.write_text("mode: workplace\n" + config.read_text(encoding="utf-8"), encoding="utf-8")
     code, _text = run_cli(["unblock-all", "--config", str(config)])
     assert code == 0 and unblocked == ["kevin", "anna"]
+
+
+def _service_database(path, changes=(), saved=None):
+    """A database as the service leaves it: block changes in its event log, logon hours it kept."""
+    store = Store(str(path))
+    for user, kind in changes:
+        store.log_event(user, kind, "logon_hours")
+        time.sleep(0.01)   # one after the other in the log
+    for user, hours in (saved or {}).items():
+        store.set_setting(user, "logon_hours_saved", hours.hex())
+    store.flush()
+    store.close()
+
+
+def test_the_event_log_names_the_accounts_left_blocked(tmp_path):
+    import pcmole.logonblock as logonblock
+
+    custom = bytes([0xFF] * 10 + [0x00] * 11)
+    _service_database(tmp_path / "pcmole.db", [("anna", "login_block"), ("anna", "login_unblock"), ("ben", "login_block"),
+                                               ("Cleo", "login_unblock"), ("cleo", "login_block")], {"ben": custom})
+    assert logonblock.block_records(str(tmp_path / "pcmole.db")) == (["ben", "cleo"], {"ben": custom})
+    # nothing to read, or nothing readable: nothing
+    assert logonblock.block_records(str(tmp_path / "none.db")) == ([], {})
+    assert logonblock.block_records(None) == ([], {})
+    (tmp_path / "junk.db").write_bytes(b"not a database")
+    assert logonblock.block_records(str(tmp_path / "junk.db")) == ([], {})
+
+
+def test_unblock_all_and_remove_also_reopen_what_only_the_event_log_knows(tmp_path):
+    """``remove`` unblocked the users of time_limits only: not those workplace mode sets aside (which
+    unblock-all did), and neither an account manage_unknown_users had blocked."""
+    import pcmole.logonblock as logonblock
+
+    custom = bytes([0xFF] * 10 + [0x00] * 11)
+    _service_database(tmp_path / "pcmole.db", [("guest2", "login_block"), ("kevin", "login_block")], {"guest2": custom})
+    cfg = Config.from_dict({"mode": "workplace", "storage": {"path": str(tmp_path / "pcmole.db")},
+                            "time_limits": {"users": [{"name": "Kevin"}, {"name": "dad", "unlimited": True}]}})
+
+    class Blocker:
+        remembered = None
+
+        def __init__(self):
+            self.calls = []
+
+        def unblock(self, user):
+            self.calls.append((user, dict(self.remembered or {})))
+            return True
+
+    blocker = Blocker()
+    assert logonblock.reopen_accounts(cfg, blocker) == {"Kevin": True, "guest2": True}
+    assert [user for user, _hours in blocker.calls] == ["Kevin", "guest2"]
+    assert blocker.calls[-1][1] == {"guest2": custom}      # its own logon hours go back to it
+
+
+def test_a_stale_memory_of_logon_hours_does_not_come_back_with_an_unblock(monkeypatch):
+    import pcmole.logonblock as logonblock
+
+    custom = bytes([0xFF] * 10 + [0x00] * 11)
+    blocker = logonblock.LogonBlocker.__new__(logonblock.LogonBlocker)
+    blocker.method = "logon_hours"
+    blocker.remembered = {"kevin": custom}                  # from an earlier block whose restore failed
+    told = []
+    blocker.on_remember = lambda user, hours: told.append((user, hours))
+    blocker._remember("Kevin", bytes([0xFF] * 21))          # open at all hours before this block
+    assert blocker.remembered == {} and told == [("kevin", None)]
+    blocker.remembered = {"kevin": custom}
+    blocker._remember("Kevin", None)                        # the hours could not be read: kept
+    assert blocker.remembered == {"kevin": custom} and told == [("kevin", None)]
 
 
 # -- R4-08: intervals that made a thread spin ---------------------------------------------------------------

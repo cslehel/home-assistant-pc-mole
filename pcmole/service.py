@@ -185,13 +185,15 @@ if sys.platform == "win32":
                 pass
             try:
                 from .config import Config
-                from .logonblock import make_blocker
+                from .logonblock import make_blocker, reopen_accounts
 
                 cfg = Config.load(default_config_path())
-                blocker = make_blocker(cfg.time_limits.block_method)
-                for policy in cfg.time_limits.users:
-                    if not policy.unlimited:
-                        blocker.unblock(policy.name)
+                # the same accounts as unblock-all: those workplace mode sets aside, and those
+                # only the event log knows were blocked, are not left locked out either
+                failed = [name for name, ok in reopen_accounts(cfg, make_blocker(cfg.time_limits.block_method)).items()
+                          if not ok]
+                if failed:
+                    raise RuntimeError(f"could not unblock {', '.join(failed)}")
                 print("restored logon rights for managed users")
             except Exception as exc:  # noqa: BLE001
                 print(f"note: could not restore logon rights automatically ({exc}); run '{cli_name()} unblock-all'")

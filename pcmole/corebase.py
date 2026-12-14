@@ -14,6 +14,7 @@ from typing import Any, Optional
 
 from . import __version__
 from .config import Config
+from .logonblock import SAVED_HOURS_SETTING
 from .messages import Messages
 from .models import Activity, AgentReport
 from .util import domain_from_url
@@ -56,7 +57,7 @@ SETTING_WEEKLY_SUMMARY = "weekly_summary"         # the summary of the last comp
 SETTING_TAMPER = "tamper"            # last tampering sign per user: {"reason": ..., "ts": ...}
 SETTING_UTC_OFFSET = "utc_offset"     # the PC's time zone as last seen: {"offset": seconds, "zone": name}
 SETTING_PINNED_ZONE = "time_zone_pinned"   # the IANA zone the clock keeps to without time_limits.time_zone
-SETTING_SAVED_HOURS = "logon_hours_saved"   # logon hours an account had before we blocked it (hex)
+SETTING_SAVED_HOURS = SAVED_HOURS_SETTING   # logon hours an account had before we blocked it (hex)
 SETTING_MODE = "mode"                 # the mode the service last ran in: parental | workplace
 SETTING_WORKPLACE = "workplace"       # what counts as work and the work hours as set from Home Assistant (over config.yaml)
 SETTING_USERSIM_RELAY = "usersim_relay"   # the relay to the user simulator is on until: {"until": ts, "since": ts}

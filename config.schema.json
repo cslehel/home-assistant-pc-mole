@@ -789,6 +789,9 @@
         "focus_message": {
           "type": "string"
         },
+        "focus_message_page": {
+          "type": "string"
+        },
         "focus_on": {
           "type": "string"
         },

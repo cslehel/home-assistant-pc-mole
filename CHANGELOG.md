@@ -6,6 +6,52 @@ section of the version being tagged as the release notes.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-14
+
+From the user simulator's run of 0.9.1 on the laptop (a console seat and a Hydra Multi-Seat seat),
+and a review of the service and the integration.
+
+### Install
+
+- **Standalone Windows version:** update from the *PC Mole update* entity in
+  Home Assistant - or download `pcmole-0.9.2-windows-x64.zip` below, right-click it,
+  choose **Properties**, tick **Unblock**, extract it and run **install.cmd**. Details:
+  [installation guide](https://github.com/cslehel/home-assistant-pc-mole/blob/main/docs/INSTALL.md).
+- **Home Assistant:** nothing in the integration changed but its version number; updating it is
+  optional. The PC and the integration can be updated in either order.
+
+### Fixed
+
+- **No "login unblocked" at every start.** Every start of the service wrote `login_unblock` to the
+  event log for every limited user, and Home Assistant got a *login unblocked* event (and its
+  device trigger fired), also when the account had been open all along: 55 of the laptop's 70
+  such lines were starts. The first block or unblock after a start now reads the account first;
+  one that already is as wanted is no change - neither a line in the log nor an event.
+- **Uninstalling unblocks every account PC Mole blocked.** `pcmole remove` reopened only the users
+  of `time_limits`: not those workplace mode sets aside (which `unblock-all` did), and neither an
+  account `manage_unknown_users` had blocked nor one taken out of `config.yaml` while blocked -
+  such an account stayed locked out without PC Mole. `remove` and `unblock-all` now reopen the
+  same accounts: those of `config.yaml` and every one the event log says was blocked and not
+  unblocked since (read without changing the database), with the logon hours it had before
+  given back. An account that could not be unblocked is named, no longer passed over in silence.
+- **Logon hours an administrator once set do not come back by mistake.** When an account that
+  was open at all hours was blocked, what was remembered from an earlier block (whose restore
+  had failed, or from before a reinstall) stayed, and the next unblock put those old hours back.
+
+- **The last install shown is the one that just finished.** After an update the *PC Mole update*
+  entity's `last_install` still named the update before, until the next restart: the installer
+  writes its result only once the new version runs, and that version had read the file at its
+  start. The service now reads the file again whenever it changed (on its next round, about a
+  minute after the start).
+- **Focus mode says "this page" of a page.** A browser tab it closed was told and recorded as
+  "Focus mode is on - this app is not allowed right now." It now says "this page is not allowed
+  right now" (also in Hungarian, German, French and Spanish; a `focus.message` of your own is
+  still said of both). A page closed before PC Mole read its address - one still loading, or a
+  new tab - is recorded under the browser's name, as before: the window title is not taken.
+- **The user simulator (`tools/usersim`, 1.2.3):** `focus` and `blocked_site` accept a tab
+  recorded under the browser's name, closed after the page opened, as the reason in the state:
+  `focus` warned when PC Mole closed a page before it had read its address.
+
 ## [0.9.1] - 2026-12-14
 
 From the first full run of the user simulator on the laptop (both modes, a console seat and a

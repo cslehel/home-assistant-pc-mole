@@ -224,10 +224,13 @@ _covers = windows_cover
 _FOCUS_DEFAULT_MESSAGE = FocusConfig().message
 
 
-def focus_text(messages: Messages, focus: FocusConfig) -> str:
+def focus_text(messages: Messages, focus: FocusConfig, page: bool = False) -> str:
     """What a user is told when focus mode does not allow something: the text of the user's
-    ``focus.message`` - or, when that was left as it is, the one of the language in force."""
-    return messages("focus_message") if focus.message == _FOCUS_DEFAULT_MESSAGE else focus.message
+    ``focus.message`` - or, when that was left as it is, the one of the language in force, which
+    speaks of a page (``page``: what is closed is a browser's tab) or of an app."""
+    if focus.message != _FOCUS_DEFAULT_MESSAGE:
+        return focus.message
+    return messages("focus_message_page" if page else "focus_message")
 
 
 def rule_loosens(old: AppRule, new: AppRule) -> bool:
@@ -480,7 +483,9 @@ class RuleEngine:
                 rt.last_notify["focus"] = now_ts
             decisions.append(RuleDecision(
                 kind=policy.focus.action, source="focus", slug="focus", title=text("focus_title"),
-                message=focus_text(text, policy.focus) + (" " + text("being_closed") if policy.focus.action == "close" else ""),
+                # a page (also a new tab, or one whose address was not read yet) is no "app"
+                message=focus_text(text, policy.focus, page=is_browser_site)
+                + (" " + text("being_closed") if policy.focus.action == "close" else ""),
                 level="warning", notify=notify, close_tab=is_browser_site, app=activity.app,
             ))
         return decisions
